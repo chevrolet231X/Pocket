@@ -361,8 +361,7 @@ class RuntimeInstaller(private val context: Context) {
                                         runCatching { Os.chmod(target.absolutePath, mode) }
                                     }
                                     else -> throw IllegalStateException(
-                                        "Entri tar tidak didukung: ${entry.name} " +
-                                            "(type=${entry.typeFlag})"
+                                        "Entri tar tidak didukung: ${entry.name}"
                                     )
                                 }
 
