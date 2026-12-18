@@ -41,13 +41,9 @@
 #endif
 
 #ifdef __aarch64__
-/* Layout register aarch64 untuk PTRACE_GETREGSET/NT_PRSTATUS. */
-struct user_pt_regs {
-    unsigned long long regs[31];
-    unsigned long long sp;
-    unsigned long long pc;
-    unsigned long long pstate;
-};
+/* struct user_pt_regs (layout register untuk
+ * PTRACE_GETREGSET/NT_PRSTATUS) dari header bionic. */
+#include <asm/ptrace.h>
 #endif
 
 static volatile sig_atomic_t main_child = -1;
