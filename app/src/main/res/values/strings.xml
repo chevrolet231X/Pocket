@@ -206,6 +206,8 @@
     <string name="phpmyadmin_open_failed">Tidak ada browser yang bisa membuka %1$s</string>
     <string name="phpmyadmin_health_http">Health-check terakhir: HTTP %1$d (server menjawab)</string>
     <string name="phpmyadmin_log_tail_title">Log server PHP terakhir:</string>
+    <string name="phpmyadmin_copy_log">Salin log</string>
+    <string name="phpmyadmin_log_copied">Log tersalin, tempel di chat untuk diagnosis.</string>
     <string name="phpmyadmin_watchdog_restarting">Proses PHP mati, memulai ulang (restart ke-%1$d)...</string>
     <string name="phpmyadmin_battery_warning">Aplikasi belum dikecualikan dari optimasi baterai. Android/OEM bisa mematikan phpMyAdmin sendiri saat di background. Izinkan agar tetap hidup.</string>
     <string name="phpmyadmin_battery_allow">Izinkan</string>

@@ -887,7 +887,12 @@ private fun PhpMyAdminCard(
                     color = PocketSampColors.TextSecondary
                 )
             }
-            if (state is PhpMyAdminState.Error && !state.logTail.isNullOrBlank()) {
+            val visibleLogTail = when (state) {
+                is PhpMyAdminState.Running -> state.logTail
+                is PhpMyAdminState.Error -> state.logTail
+                else -> null
+            }
+            if (!visibleLogTail.isNullOrBlank()) {
                 Text(
                     text = stringResource(R.string.phpmyadmin_log_tail_title),
                     style = MaterialTheme.typography.bodySmall,
@@ -895,13 +900,32 @@ private fun PhpMyAdminCard(
                 )
                 SelectionContainer {
                     Text(
-                        text = state.logTail,
+                        text = visibleLogTail,
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontFamily = FontFamily.Monospace
                         ),
                         color = PocketSampColors.TextSecondary
                     )
                 }
+                PocketSecondaryButton(
+                    text = stringResource(R.string.phpmyadmin_copy_log),
+                    onClick = {
+                        val clipboard = context.getSystemService(
+                            android.content.ClipboardManager::class.java
+                        )
+                        clipboard?.setPrimaryClip(
+                            android.content.ClipData.newPlainText(
+                                "phpmyadmin-log",
+                                visibleLogTail
+                            )
+                        )
+                        openError = context.getString(
+                            R.string.phpmyadmin_log_copied
+                        )
+                    },
+                    testTag = "phpmyadmin_copy_log_button",
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
             if (!batteryExempt) {
                 Text(

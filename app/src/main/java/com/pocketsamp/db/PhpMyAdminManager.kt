@@ -97,8 +97,14 @@ sealed interface PhpMyAdminState {
      * dijawab server (null bila health-check belum pernah berhasil);
      * ditampilkan UI agar status Aktif tidak sekadar klaim port terbuka.
      */
-    data class Running(val url: String, val lastHttpCode: Int? = null) :
-        PhpMyAdminState
+    data class Running(
+        val url: String,
+        val lastHttpCode: Int? = null,
+        /** Ekor log saat start terakhir; memuat riwayat kematian
+         *  sebelumnya agar loop mati-restart bisa didiagnosis dari
+         *  kartu, bukan hanya saat state Error sesaat. */
+        val logTail: String? = null
+    ) : PhpMyAdminState
 
     /** [logTail] = ekor log server PHP untuk diagnosis di UI. */
     data class Error(val detail: String, val logTail: String? = null) :
@@ -758,7 +764,8 @@ class PhpMyAdminManager(context: Context) {
 
                 sharedState.value = PhpMyAdminState.Running(
                     AppConstants.PHPMYADMIN_URL,
-                    lastHttpCode = httpCode
+                    lastHttpCode = httpCode,
+                    logTail = logTail(lines = 14)
                 )
                 Log.i(
                     TAG,
