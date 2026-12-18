@@ -18,8 +18,6 @@ import org.tukaani.xz.XZInputStream
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.file.Files
-import java.nio.file.LinkOption
 
 sealed interface RuntimeInstallState {
     data object Checking : RuntimeInstallState
@@ -415,16 +413,26 @@ class RuntimeInstaller(private val context: Context) {
         }
     }
 
+    // lstat tidak mengikuti symlink dan tersedia sejak API 21
+    // (java.nio.file baru API 26, sedangkan minSdk aplikasi 24).
+    private fun lstatMode(file: File): Int? = try {
+        Os.lstat(file.absolutePath).st_mode
+    } catch (_: ErrnoException) {
+        null
+    }
+
+    private fun existsNoFollow(file: File): Boolean = lstatMode(file) != null
+
+    private fun isSymlink(file: File): Boolean =
+        (lstatMode(file)?.and(0xF000)) == 0xA000
+
     /** Hapus pohon berkas tanpa mengikuti symlink di dalamnya. */
     private fun deleteTreeNoFollow(file: File) {
-        val path = file.toPath()
-        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return
-        if (!Files.isSymbolicLink(path) && file.isDirectory) {
+        if (!existsNoFollow(file)) return
+        if (!isSymlink(file) && file.isDirectory) {
             file.listFiles()?.forEach { child -> deleteTreeNoFollow(child) }
         }
-        if (!file.delete() &&
-            Files.exists(path, LinkOption.NOFOLLOW_LINKS)
-        ) {
+        if (!file.delete() && existsNoFollow(file)) {
             throw IllegalStateException("Gagal menghapus ${file.absolutePath}")
         }
     }
@@ -433,7 +441,7 @@ class RuntimeInstaller(private val context: Context) {
         try {
             Os.remove(file.absolutePath)
         } catch (_: ErrnoException) {
-            if (Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            if (existsNoFollow(file)) {
                 file.delete()
             }
         }

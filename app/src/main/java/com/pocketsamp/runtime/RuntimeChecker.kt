@@ -4,7 +4,8 @@ import android.content.Context
 import android.os.Build
 import com.pocketsamp.core.AppConstants
 import java.io.File
-import java.nio.file.Files
+import android.system.ErrnoException
+import android.system.Os
 import java.security.MessageDigest
 
 enum class RuntimeCheckStatus { PASS, WARN, FAIL }
@@ -348,7 +349,12 @@ class RuntimeChecker(private val context: Context) {
         label: String,
         file: File
     ): RuntimeCheckItem {
-        val isSymlink = Files.isSymbolicLink(file.toPath())
+        // Os.lstat (API 21+), bukan java.nio.file (API 26+) karena minSdk 24.
+        val isSymlink = try {
+            (Os.lstat(file.absolutePath).st_mode and 0xF000) == 0xA000
+        } catch (_: ErrnoException) {
+            false
+        }
         val resolved = file.canonicalFile
         val ok = resolved.isFile && resolved.length() > 0L
         return RuntimeCheckItem(
