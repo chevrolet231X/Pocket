@@ -84,38 +84,6 @@ class RuntimeCheckerTest {
         assertTrue(broken.toLogLines().all { it.contains("GAGAL") })
     }
 
-    @Test
-    fun phpMyAdminGroupIsOptionalAndNotBlocking() {
-        // Belum terpasang (WARN) tidak menggagalkan kesiapan runtime inti.
-        val notInstalled = RuntimeCheckReport(
-            listOf(
-                item(RuntimeCheckReport.GROUP_NATIVE, RuntimeCheckStatus.PASS),
-                item(RuntimeCheckReport.GROUP_SYSROOT, RuntimeCheckStatus.PASS),
-                item(RuntimeCheckReport.GROUP_MARIADB, RuntimeCheckStatus.PASS),
-                item(RuntimeCheckReport.GROUP_PHPMYADMIN, RuntimeCheckStatus.WARN)
-            )
-        )
-        assertTrue(notInstalled.isReady)
-        assertTrue(notInstalled.groupReady(RuntimeCheckReport.GROUP_PHPMYADMIN))
-
-        // Aset phpMyAdmin rusak (FAIL) menandai laporan tidak siap, tapi
-        // grupnya tidak memblokir ekstraksi runtime inti.
-        val brokenAsset = RuntimeCheckReport(
-            listOf(
-                item(RuntimeCheckReport.GROUP_PHPMYADMIN, RuntimeCheckStatus.FAIL)
-            )
-        )
-        assertFalse(brokenAsset.isReady)
-        assertFalse(brokenAsset.groupReady(RuntimeCheckReport.GROUP_PHPMYADMIN))
-        assertEquals(
-            0,
-            brokenAsset.failuresIn(RuntimeCheckReport.BLOCKING_GROUPS).size
-        )
-        assertFalse(
-            RuntimeCheckReport.GROUP_PHPMYADMIN in RuntimeCheckReport.BLOCKING_GROUPS
-        )
-    }
-
     private fun item(group: String, status: RuntimeCheckStatus) = RuntimeCheckItem(
         id = "contoh_$group",
         group = group,

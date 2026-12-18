@@ -1,10 +1,5 @@
 package com.pocketsamp.ui.screen
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.PowerManager
-import android.provider.Settings
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,7 +27,6 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
@@ -56,8 +50,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -75,11 +67,6 @@ import com.pocketsamp.R
 import com.pocketsamp.core.AppConstants
 import com.pocketsamp.core.ProcessUtils
 import com.pocketsamp.data.AppPreferencesState
-import com.pocketsamp.db.PhpMyAdminDetection
-import com.pocketsamp.db.PhpMyAdminState
-import com.pocketsamp.db.PhpMyAdminStatus
-import com.pocketsamp.db.UserPhpMyAdminState
-import com.pocketsamp.storage.StoragePermissionHelper
 import com.pocketsamp.server.DbRuntimeSnapshot
 import com.pocketsamp.server.ServiceStatus
 import com.pocketsamp.ui.components.PocketCard
@@ -128,12 +115,6 @@ fun DatabaseScreen(
     onSqlInputChange: (String) -> Unit,
     onExecuteSql: () -> Unit,
     onDismissFeedback: () -> Unit,
-    phpMyAdminState: PhpMyAdminState,
-    phpMyAdminDetection: PhpMyAdminDetection?,
-    isPhpMyAdminBusy: Boolean,
-    onStartPhpMyAdmin: () -> Unit,
-    onStopPhpMyAdmin: () -> Unit,
-    onRefreshPhpMyAdminDetection: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val selectedDb = uiState.selectedDatabase
@@ -401,14 +382,11 @@ fun DatabaseScreen(
                 }
 
 
-                PhpMyAdminCard(
-                    state = phpMyAdminState,
-                    detection = phpMyAdminDetection,
-                    isBusy = isPhpMyAdminBusy,
+                SqlCmdCard(
+                    uiState = uiState,
                     mariaDbRunning = dbSnapshot.status == ServiceStatus.RUNNING,
-                    onStart = onStartPhpMyAdmin,
-                    onStop = onStopPhpMyAdmin,
-                    onRefreshDetection = onRefreshPhpMyAdminDetection
+                    onSqlInputChange = onSqlInputChange,
+                    onExecuteSql = onExecuteSql
                 )
 
                 TerminalCard()
@@ -712,9 +690,143 @@ private fun BufferPoolBottomSheet(
 }
 
 /**
+ * CMD SQL: jalankan perintah SQL langsung ke MariaDB dari layar
+ * Database utama, memakai state/callback yang sama dengan konsol
+ * SQL di detail database. Pengganti panel web untuk pekerjaan
+ * seperti CREATE DATABASE/TABLE dan ALTER TABLE ADD COLUMN.
+ * Feedback sukses/error tampil lewat banner feedback layar ini.
+ */
+@Composable
+private fun SqlCmdCard(
+    uiState: DatabaseUiState,
+    mariaDbRunning: Boolean,
+    onSqlInputChange: (String) -> Unit,
+    onExecuteSql: () -> Unit
+) {
+    val templates = listOf(
+        "SHOW DATABASES" to "SHOW DATABASES;",
+        "CREATE DATABASE" to "CREATE DATABASE nama_db;",
+        "CREATE TABLE" to
+            "USE nama_db;\n" +
+            "CREATE TABLE nama_tabel (\n" +
+            "    id INT AUTO_INCREMENT PRIMARY KEY,\n" +
+            "    nama VARCHAR(255)\n" +
+            ");",
+        "ALTER TABLE ADD COLUMN" to
+            "USE nama_db;\n" +
+            "ALTER TABLE nama_tabel ADD COLUMN nama_kolom VARCHAR(255);"
+    )
+    PocketCard {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(PocketSampDimens.Space12)
+        ) {
+            Text(
+                text = stringResource(R.string.sql_cmd_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = PocketSampColors.TextPrimary
+            )
+            Text(
+                text = stringResource(R.string.sql_cmd_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = PocketSampColors.TextSecondary
+            )
+            Text(
+                text = uiState.selectedDatabase?.let { db ->
+                    stringResource(R.string.sql_cmd_selected_db, db)
+                } ?: stringResource(R.string.sql_cmd_no_db_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = PocketSampColors.TextSecondary
+            )
+            templates.chunked(2).forEach { rowTemplates ->
+                Row(
+                    horizontalArrangement =
+                        Arrangement.spacedBy(PocketSampDimens.Space12),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    rowTemplates.forEach { (label, sql) ->
+                        PocketSecondaryButton(
+                            text = label,
+                            onClick = { onSqlInputChange(sql) },
+                            testTag = "sql_cmd_template_" +
+                                label.lowercase().replace(' ', '_'),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+            PocketTextField(
+                value = uiState.sqlInput,
+                onValueChange = onSqlInputChange,
+                label = stringResource(R.string.sql_cmd_hint),
+                singleLine = false,
+                minLines = 3,
+                testTag = "sql_cmd_input",
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (!mariaDbRunning) {
+                Text(
+                    text = stringResource(R.string.sql_cmd_mariadb_off),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PocketSampColors.StatusWarning
+                )
+            }
+            PocketPrimaryButton(
+                text = stringResource(R.string.sql_cmd_run),
+                onClick = onExecuteSql,
+                enabled = mariaDbRunning &&
+                    !uiState.isRunningSql &&
+                    uiState.sqlInput.isNotBlank(),
+                icon = Icons.Outlined.PlayArrow,
+                testTag = "sql_cmd_run_button",
+                modifier = Modifier.fillMaxWidth()
+            )
+            val result = uiState.sqlResult
+            if (result != null && result.columns.isNotEmpty()) {
+                Text(
+                    text = stringResource(
+                        R.string.sql_cmd_result_rows,
+                        result.rows.size
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PocketSampColors.TextSecondary
+                )
+                val shownRows = result.rows.take(50)
+                SelectionContainer {
+                    Text(
+                        text = buildString {
+                            appendLine(result.columns.joinToString(" | "))
+                            shownRows.forEach { row ->
+                                appendLine(
+                                    row.joinToString(" | ") { it ?: "NULL" }
+                                )
+                            }
+                        }.trimEnd(),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace
+                        ),
+                        color = PocketSampColors.TextSecondary
+                    )
+                }
+                if (result.rows.size > shownRows.size) {
+                    Text(
+                        text = stringResource(
+                            R.string.sql_cmd_result_truncated,
+                            shownRows.size,
+                            result.rows.size
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PocketSampColors.TextSecondary
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
  * Terminal sederhana (Run CMD): jalankan perintah shell sebagai
  * aplikasi Pocket, output tampil langsung. Untuk diagnosis dan
- * menjalankan binary bawaan manual, mis. PHP di bawah supervisor.
+ * menjalankan binary bawaan manual.
  * Bukan Termux: tidak ada paket Apache/apachectl di Pocket.
  */
 @Composable
@@ -833,343 +945,5 @@ private fun TerminalCard() {
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun PhpMyAdminCard(
-    state: PhpMyAdminState,
-    detection: PhpMyAdminDetection?,
-    isBusy: Boolean,
-    mariaDbRunning: Boolean,
-    onStart: () -> Unit,
-    onStop: () -> Unit,
-    onRefreshDetection: () -> Unit
-) {
-    val context = LocalContext.current
-    var openError by remember { mutableStateOf<String?>(null) }
-    // Tanpa pengecualian optimasi baterai, Android/OEM (terutama
-    // Xiaomi/HyperOS) bisa mematikan proses PHP sendiri di background.
-    var batteryExempt by remember {
-        mutableStateOf(isIgnoringBatteryOptimizations(context))
-    }
-    // Cek ulang tiap layar kembali tampil, mis. setelah pengguna
-    // kembali dari dialog/pengaturan baterai.
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        batteryExempt = isIgnoringBatteryOptimizations(context)
-        // Kembali dari pengaturan akses file: deteksi ulang
-        // phpMyAdmin pengguna.
-        onRefreshDetection()
-    }
-    val running = state is PhpMyAdminState.Running
-    val starting = state is PhpMyAdminState.Starting || isBusy
-    val statusText = when {
-        state is PhpMyAdminState.Running ->
-            stringResource(R.string.phpmyadmin_status_running, state.url)
-        state is PhpMyAdminState.Starting ->
-            stringResource(R.string.phpmyadmin_status_starting)
-        state is PhpMyAdminState.Error -> state.detail
-        detection == null -> stringResource(R.string.phpmyadmin_detecting)
-        else -> when (detection.status) {
-            PhpMyAdminStatus.UNAVAILABLE ->
-                stringResource(R.string.phpmyadmin_status_unavailable)
-            PhpMyAdminStatus.ASSET_BROKEN ->
-                stringResource(R.string.phpmyadmin_status_asset_broken)
-            PhpMyAdminStatus.NOT_INSTALLED ->
-                stringResource(R.string.phpmyadmin_status_not_installed)
-            PhpMyAdminStatus.INSTALLED ->
-                stringResource(R.string.phpmyadmin_status_installed)
-            PhpMyAdminStatus.RUNNING ->
-                stringResource(
-                    R.string.phpmyadmin_status_running,
-                    AppConstants.PHPMYADMIN_URL
-                )
-            PhpMyAdminStatus.PORT_IN_USE -> stringResource(
-                R.string.phpmyadmin_status_port_in_use,
-                AppConstants.PHPMYADMIN_PORT
-            )
-        }
-    }
-    val canEnable = !starting && !running && detection != null &&
-        detection.status != PhpMyAdminStatus.UNAVAILABLE &&
-        detection.status != PhpMyAdminStatus.ASSET_BROKEN &&
-        detection.status != PhpMyAdminStatus.PORT_IN_USE &&
-        detection.userPhpMyAdmin.state !=
-            UserPhpMyAdminState.FOUND_NO_PERMISSION
-
-    PocketCard {
-        Column(verticalArrangement = Arrangement.spacedBy(PocketSampDimens.Space12)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Language,
-                    contentDescription = null,
-                    tint = PocketSampColors.AccentBorder,
-                    modifier = Modifier.size(PocketSampDimens.IconSize)
-                )
-                Spacer(modifier = Modifier.width(PocketSampDimens.Space12))
-                Text(
-                    text = stringResource(R.string.phpmyadmin_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = PocketSampColors.TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                if (starting) {
-                    CircularProgressIndicator(
-                        color = PocketSampColors.AccentBlue,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(PocketSampDimens.IconSize)
-                    )
-                }
-            }
-            Text(
-                text = stringResource(
-                    R.string.phpmyadmin_desc,
-                    AppConstants.PHPMYADMIN_URL
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = PocketSampColors.TextSecondary
-            )
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (state is PhpMyAdminState.Error) {
-                    PocketSampColors.StatusWarning
-                } else {
-                    PocketSampColors.TextSecondary
-                }
-            )
-            // Sumber phpMyAdmin yang dipakai: instalasi pengguna
-            // diprioritaskan, bundel Pocket hanya cadangan.
-            when (detection?.userPhpMyAdmin?.state) {
-                UserPhpMyAdminState.FOUND -> {
-                    val install = detection.userPhpMyAdmin.install
-                    if (install != null) {
-                        Text(
-                            text = if (install.version != null) {
-                                stringResource(
-                                    R.string.phpmyadmin_source_user_version,
-                                    install.path,
-                                    install.version
-                                )
-                            } else {
-                                stringResource(
-                                    R.string.phpmyadmin_source_user,
-                                    install.path
-                                )
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PocketSampColors.TextSecondary
-                        )
-                    }
-                }
-                UserPhpMyAdminState.FOUND_NO_PERMISSION,
-                UserPhpMyAdminState.UNKNOWN_NO_PERMISSION -> {
-                    Text(
-                        text = if (
-                            detection.userPhpMyAdmin.state ==
-                            UserPhpMyAdminState.FOUND_NO_PERMISSION
-                        ) {
-                            stringResource(
-                                R.string.phpmyadmin_user_no_permission,
-                                detection.userPhpMyAdmin
-                                    .unreadableCandidatePath.orEmpty()
-                            )
-                        } else {
-                            stringResource(
-                                R.string.phpmyadmin_user_unknown_permission
-                            )
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = PocketSampColors.StatusWarning
-                    )
-                    PocketSecondaryButton(
-                        text = stringResource(
-                            R.string.phpmyadmin_storage_allow
-                        ),
-                        onClick = {
-                            openError = null
-                            if (!requestAllFilesAccess(context)) {
-                                openError = context.getString(
-                                    R.string.phpmyadmin_storage_open_failed
-                                )
-                            }
-                        },
-                        testTag = "phpmyadmin_storage_button",
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                UserPhpMyAdminState.NOT_FOUND -> Text(
-                    text = stringResource(R.string.phpmyadmin_source_bundled),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = PocketSampColors.TextSecondary
-                )
-                null -> Unit
-            }
-            if (state is PhpMyAdminState.Running && state.lastHttpCode != null) {
-                Text(
-                    text = stringResource(
-                        R.string.phpmyadmin_health_http,
-                        state.lastHttpCode
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = PocketSampColors.TextSecondary
-                )
-            }
-            val visibleLogTail = when (state) {
-                is PhpMyAdminState.Running -> state.logTail
-                is PhpMyAdminState.Error -> state.logTail
-                else -> null
-            }
-            if (!visibleLogTail.isNullOrBlank()) {
-                Text(
-                    text = stringResource(R.string.phpmyadmin_log_tail_title),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = PocketSampColors.TextSecondary
-                )
-                SelectionContainer {
-                    Text(
-                        text = visibleLogTail,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace
-                        ),
-                        color = PocketSampColors.TextSecondary
-                    )
-                }
-                PocketSecondaryButton(
-                    text = stringResource(R.string.phpmyadmin_copy_log),
-                    onClick = {
-                        val clipboard = context.getSystemService(
-                            android.content.ClipboardManager::class.java
-                        )
-                        clipboard?.setPrimaryClip(
-                            android.content.ClipData.newPlainText(
-                                "phpmyadmin-log",
-                                visibleLogTail
-                            )
-                        )
-                        openError = context.getString(
-                            R.string.phpmyadmin_log_copied
-                        )
-                    },
-                    testTag = "phpmyadmin_copy_log_button",
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            if (!batteryExempt) {
-                Text(
-                    text = stringResource(R.string.phpmyadmin_battery_warning),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = PocketSampColors.StatusWarning
-                )
-                PocketSecondaryButton(
-                    text = stringResource(R.string.phpmyadmin_battery_allow),
-                    onClick = {
-                        openError = null
-                        if (!requestIgnoreBatteryOptimizations(context)) {
-                            openError = context.getString(
-                                R.string.phpmyadmin_battery_open_failed
-                            )
-                        }
-                    },
-                    testTag = "phpmyadmin_battery_button",
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            if (!mariaDbRunning) {
-                Text(
-                    text = stringResource(R.string.phpmyadmin_mariadb_warning),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = PocketSampColors.StatusWarning
-                )
-            }
-            openError?.let { message ->
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = PocketSampColors.StatusWarning
-                )
-            }
-            if (running) {
-                PocketPrimaryButton(
-                    text = stringResource(R.string.phpmyadmin_open),
-                    onClick = {
-                        openError = null
-                        val intent = Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse(AppConstants.PHPMYADMIN_URL)
-                        )
-                        runCatching { context.startActivity(intent) }
-                            .onFailure {
-                                openError = context.getString(
-                                    R.string.phpmyadmin_open_failed,
-                                    AppConstants.PHPMYADMIN_URL
-                                )
-                            }
-                    },
-                    icon = Icons.Outlined.Language,
-                    testTag = "phpmyadmin_open_button",
-                    modifier = Modifier.fillMaxWidth()
-                )
-                PocketSecondaryButton(
-                    text = stringResource(R.string.phpmyadmin_disable),
-                    onClick = onStop,
-                    enabled = !isBusy,
-                    icon = Icons.Outlined.Stop,
-                    testTag = "phpmyadmin_stop_button",
-                    modifier = Modifier.fillMaxWidth()
-                )
-            } else {
-                PocketPrimaryButton(
-                    text = stringResource(R.string.phpmyadmin_enable),
-                    onClick = onStart,
-                    enabled = canEnable,
-                    icon = Icons.Outlined.PlayArrow,
-                    testTag = "phpmyadmin_start_button",
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-    }
-}
-
-/** Aplikasi sudah dikecualikan dari optimasi baterai? (API 23+; minSdk 24) */
-private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
-    val powerManager =
-        context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            ?: return true
-    return powerManager.isIgnoringBatteryOptimizations(context.packageName)
-}
-
-/**
- * Minta pengecualian optimasi baterai untuk package ini. Fallback ke
- * daftar pengaturan baterai bila dialog langsung tidak tersedia
- * (sebagian OEM). False bila keduanya gagal dibuka.
- */
-private fun requestIgnoreBatteryOptimizations(context: Context): Boolean {
-    val direct = Intent(
-        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-        Uri.parse("package:" + context.packageName)
-    )
-    if (runCatching { context.startActivity(direct) }.isSuccess) return true
-    val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-    return runCatching { context.startActivity(fallback) }.isSuccess
-}
-
-/**
- * Buka pengaturan akses semua file untuk package ini (agar folder
- * phpMyAdmin pengguna terbaca). Fallback ke daftar umum, lalu detail
- * aplikasi. False bila semuanya gagal dibuka.
- */
-private fun requestAllFilesAccess(context: Context): Boolean {
-    val intents = listOf(
-        StoragePermissionHelper.createManageAllFilesIntent(context),
-        StoragePermissionHelper.createManageAllFilesFallbackIntent(),
-        StoragePermissionHelper.createAppDetailsIntent(context)
-    )
-    return intents.any { intent ->
-        runCatching { context.startActivity(intent) }.isSuccess
     }
 }
