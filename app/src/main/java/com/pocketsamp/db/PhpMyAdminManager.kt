@@ -2,11 +2,13 @@ package com.pocketsamp.db
 
 import android.content.Context
 import android.os.Build
+import android.os.Environment
 import android.system.ErrnoException
 import android.system.Os
 import android.util.Log
 import com.pocketsamp.core.AppConstants
 import com.pocketsamp.runtime.RuntimeChecker
+import com.pocketsamp.storage.StoragePermissionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,14 +68,23 @@ data class PhpMyAdminDetection(
     val configPresent: Boolean,
     val portListening: Boolean,
     val ownedProcessRunning: Boolean,
+    /** phpMyAdmin milik pengguna di penyimpanan eksternal, bila ada. */
+    val userPhpMyAdmin: UserPhpMyAdminDetection = UserPhpMyAdminDetection(
+        UserPhpMyAdminState.NOT_FOUND
+    ),
     val details: List<String>
 ) {
+    /** Instalasi pengguna valid = sumber utama, bundel hanya cadangan. */
+    val usingUserInstall: Boolean
+        get() = userPhpMyAdmin.state == UserPhpMyAdminState.FOUND
+
     val status: PhpMyAdminStatus
         get() = PhpMyAdminManager.statusOf(
             supportedAbi = supportedAbi,
             phpBinaryOk = phpBinaryPresent && phpBinaryValid,
-            assetOk = assetPresent && assetValid,
-            installed = installed && configPresent,
+            // Instalasi pengguna tidak butuh aset bundel di APK.
+            assetOk = (assetPresent && assetValid) || usingUserInstall,
+            installed = (installed && configPresent) || usingUserInstall,
             ownedRunning = ownedProcessRunning,
             portListening = portListening
         )
@@ -194,6 +205,33 @@ class PhpMyAdminManager(context: Context) {
             else -> "phpMyAdmin belum terpasang (belum diekstrak)"
         }
 
+        val userDetection = UserPhpMyAdmin.detect(
+            externalRoot = Environment.getExternalStorageDirectory(),
+            hasFileAccess = StoragePermissionHelper.hasAllFilesAccess(appContext)
+        )
+        details += when (userDetection.state) {
+            UserPhpMyAdminState.FOUND -> {
+                val install = userDetection.install
+                "phpMyAdmin pengguna ditemukan di ${install?.path}" +
+                    (install?.version?.let { " (versi $it)" } ?: "") +
+                    if (install?.configPresent == true) {
+                        ", config.inc.php pengguna dipakai apa adanya"
+                    } else {
+                        ", config.inc.php belum ada (dibuatkan saat aktivasi)"
+                    }
+            }
+            UserPhpMyAdminState.FOUND_NO_PERMISSION ->
+                "Folder ${userDetection.unreadableCandidatePath} ada tapi " +
+                    "tidak terbaca; izinkan akses semua file agar " +
+                    "phpMyAdmin pengguna bisa dipakai"
+            UserPhpMyAdminState.UNKNOWN_NO_PERMISSION ->
+                "Belum bisa memeriksa phpMyAdmin pengguna di penyimpanan " +
+                    "eksternal (izin akses semua file belum diberikan)"
+            UserPhpMyAdminState.NOT_FOUND ->
+                "phpMyAdmin pengguna tidak ditemukan di lokasi umum " +
+                    "penyimpanan eksternal; memakai bawaan Pocket"
+        }
+
         val ownedRunning = sharedProcess?.isAlive == true
         val listening = isPortListening()
         details += when {
@@ -216,6 +254,7 @@ class PhpMyAdminManager(context: Context) {
             configPresent = configPresent,
             portListening = listening,
             ownedProcessRunning = ownedRunning,
+            userPhpMyAdmin = userDetection,
             details = details
         )
     }
@@ -484,6 +523,78 @@ class PhpMyAdminManager(context: Context) {
     }
 
     /**
+     * Tentukan docroot + folder tmp. Instalasi pengguna yang valid
+     * diprioritaskan; bundel internal hanya cadangan bila tidak ada.
+     * config.inc.php pengguna TIDAK PERNAH ditimpa/diubah; bila belum
+     * ada, config standar Pocket ditulis ke folder itu hanya bila
+     * bisa ditulis, kalau tidak error jelas. Session/upload/tmp
+     * selalu di internal Pocket.
+     */
+    private fun resolveDocRootLocked(): Pair<File, File> {
+        val userDetection = UserPhpMyAdmin.detect(
+            externalRoot = Environment.getExternalStorageDirectory(),
+            hasFileAccess = StoragePermissionHelper.hasAllFilesAccess(appContext)
+        )
+        if (userDetection.state == UserPhpMyAdminState.FOUND) {
+            val install = userDetection.install
+                ?: throw IllegalStateException(
+                    "Deteksi phpMyAdmin pengguna tidak konsisten"
+                )
+            val dir = File(install.path)
+            val tmpDir = File(runtimeBase, "phpmyadmin-tmp")
+            if (!tmpDir.mkdirs() && !tmpDir.isDirectory) {
+                throw IllegalStateException(
+                    "Gagal membuat folder tmp internal ${tmpDir.absolutePath}"
+                )
+            }
+            val config = File(dir, "config.inc.php")
+            if (!config.isFile || config.length() <= 0L) {
+                try {
+                    config.writeText(
+                        buildConfig(
+                            blowfishSecret = loadOrCreateSecret(),
+                            tmpDirPath = tmpDir.absolutePath
+                        )
+                    )
+                } catch (e: Exception) {
+                    throw IllegalStateException(
+                        "phpMyAdmin pengguna di ${dir.absolutePath} belum " +
+                            "punya config.inc.php dan foldernya tidak bisa " +
+                            "ditulis (${e.javaClass.simpleName}: ${e.message}). " +
+                            "Izinkan akses semua file, atau buat " +
+                            "config.inc.php sendiri di folder itu.",
+                        e
+                    )
+                }
+                appendDiagnostic(
+                    "config.inc.php standar Pocket dibuat di ${dir.absolutePath}"
+                )
+            }
+            appendDiagnostic(
+                "Docroot phpMyAdmin pengguna: ${dir.absolutePath}" +
+                    (install.version?.let { " (versi $it)" } ?: "")
+            )
+            return dir to tmpDir
+        }
+        if (userDetection.state ==
+            UserPhpMyAdminState.FOUND_NO_PERMISSION
+        ) {
+            // Jangan diam-diam jatuh ke bundel: pengguna punya folder
+            // kandidat, yang kurang hanya izin.
+            throw IllegalStateException(
+                "phpMyAdmin ditemukan di " +
+                    "${userDetection.unreadableCandidatePath} tapi belum " +
+                    "ada izin akses file. Izinkan akses semua file dari " +
+                    "kartu phpMyAdmin, lalu aktifkan lagi."
+            )
+        }
+        val dir = ensureInstalledLocked()
+        val tmpDir = File(dir, "tmp").apply { mkdirs() }
+        appendDiagnostic("Docroot phpMyAdmin bawaan Pocket: ${dir.absolutePath}")
+        return dir to tmpDir
+    }
+
+    /**
      * Aktifkan phpMyAdmin: pasang bila belum, lalu jalankan PHP.
      * Mengembalikan URL lokal bila berhasil.
      */
@@ -511,8 +622,7 @@ class PhpMyAdminManager(context: Context) {
                 }
 
                 sharedState.value = PhpMyAdminState.Starting
-                val dir = ensureInstalledLocked()
-                val tmpDir = File(dir, "tmp").apply { mkdirs() }
+                val (dir, tmpDir) = resolveDocRootLocked()
                 val logFile = File(runtimeBase, AppConstants.PHPMYADMIN_LOG_FILE)
 
                 val command = listOf(

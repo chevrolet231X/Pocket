@@ -2,7 +2,11 @@ package com.pocketsamp.runtime
 
 import android.content.Context
 import android.os.Build
+import android.os.Environment
 import com.pocketsamp.core.AppConstants
+import com.pocketsamp.db.UserPhpMyAdmin
+import com.pocketsamp.db.UserPhpMyAdminState
+import com.pocketsamp.storage.StoragePermissionHelper
 import java.io.File
 import android.system.ErrnoException
 import android.system.Os
@@ -370,6 +374,52 @@ class RuntimeChecker(private val context: Context) {
             expectedSha256 = AppConstants.PHPMYADMIN_ARCHIVE_SHA256,
             available = available
         )
+
+        // phpMyAdmin milik pengguna di penyimpanan eksternal adalah
+        // sumber utama; bundel internal hanya cadangan. Item ini
+        // tidak pernah FAIL: ketiadaan instalasi pengguna bukan
+        // kerusakan runtime.
+        val userDetection = UserPhpMyAdmin.detect(
+            externalRoot = Environment.getExternalStorageDirectory(),
+            hasFileAccess = StoragePermissionHelper.hasAllFilesAccess(context)
+        )
+        items += when (userDetection.state) {
+            UserPhpMyAdminState.FOUND -> RuntimeCheckItem(
+                id = "phpmyadmin_user_install",
+                group = group,
+                label = "phpMyAdmin pengguna",
+                status = RuntimeCheckStatus.PASS,
+                detail = "ditemukan di ${userDetection.install?.path}" +
+                    (userDetection.install?.version?.let { " (versi $it)" }
+                        ?: "") +
+                    ", dipakai sebagai docroot"
+            )
+            UserPhpMyAdminState.FOUND_NO_PERMISSION -> RuntimeCheckItem(
+                id = "phpmyadmin_user_install",
+                group = group,
+                label = "phpMyAdmin pengguna",
+                status = RuntimeCheckStatus.WARN,
+                detail = "ditemukan di " +
+                    "${userDetection.unreadableCandidatePath} tapi belum " +
+                    "ada izin akses file"
+            )
+            UserPhpMyAdminState.UNKNOWN_NO_PERMISSION -> RuntimeCheckItem(
+                id = "phpmyadmin_user_install",
+                group = group,
+                label = "phpMyAdmin pengguna",
+                status = RuntimeCheckStatus.WARN,
+                detail = "belum bisa diperiksa, izin akses semua file " +
+                    "belum diberikan"
+            )
+            UserPhpMyAdminState.NOT_FOUND -> RuntimeCheckItem(
+                id = "phpmyadmin_user_install",
+                group = group,
+                label = "phpMyAdmin pengguna",
+                status = RuntimeCheckStatus.WARN,
+                detail = "tidak ditemukan di lokasi umum penyimpanan " +
+                    "eksternal, memakai phpMyAdmin bawaan Pocket"
+            )
+        }
 
         val installDir = File(
             File(context.filesDir, AppConstants.RUNTIME_DIR),

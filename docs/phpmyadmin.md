@@ -14,14 +14,50 @@ Ukuran dan SHA-256 aset dicatat di `AppConstants`
 (`PHPMYADMIN_ARCHIVE_SIZE_BYTES`, `PHPMYADMIN_ARCHIVE_SHA256`) dan
 diverifikasi sebelum ekstraksi.
 
+## phpMyAdmin pengguna vs bawaan
+
+Pocket **mendeteksi phpMyAdmin yang sudah ada di HP pengguna** dan
+menjalankannya; bundel internal di APK hanya cadangan bila tidak
+ditemukan. Lokasi yang dicari di penyimpanan eksternal
+(`Environment.getExternalStorageDirectory()`), sesuai urutan prioritas:
+
+- `htdocs/phpmyadmin`, `htdocs/phpMyAdmin`, `htdocs/phpmyadmin5`
+- `phpmyadmin`, `phpMyAdmin`
+- `www/phpmyadmin`, `public_html/phpmyadmin`
+
+Kandidat divalidasi sebagai phpMyAdmin asli (`index.php` tidak kosong,
+folder `libraries/` atau `vendor/`, dan `config.sample.inc.php` atau
+`config.inc.php`); folder kosong/bukan phpMyAdmin dilewati. Versi dibaca
+dari `ChangeLog` (cadangan: kunci `version` semver di `composer.json`).
+Kartu UI menampilkan sumber yang dipakai beserta path dan versinya;
+RuntimeChecker punya item "phpMyAdmin pengguna" (ditemukan = PASS,
+tidak ditemukan/tanpa izin = WARN, tidak mengunci runtime inti).
+
+- **`config.inc.php` pengguna tidak pernah ditimpa/diubah.** Bila belum
+  ada, config standar Pocket (MariaDB `127.0.0.1:3306`, root tanpa
+  password) ditulis ke folder itu hanya bila bisa ditulis; bila tidak,
+  aktivasi gagal dengan pesan jelas.
+- Session/upload/tmp selalu di internal Pocket
+  (`filesDir/runtime/phpmyadmin-tmp`), bukan di folder pengguna.
+- Membaca folder pengguna butuh **akses semua file**
+  (`MANAGE_EXTERNAL_STORAGE`). Tanpa izin itu, scoped storage Android
+  menyembunyikan foldernya: kartu menampilkan peringatan + tombol
+  **Izinkan akses file** (pengaturan akses semua file untuk PocketSamp)
+  dan deteksi diulang saat kembali ke aplikasi. Bila folder kandidat
+  terlihat tapi tidak terbaca, aktivasi ditolak dengan pesan izin —
+  tidak diam-diam jatuh ke bundel.
+
 ## Cara kerja
 
 1. **Deteksi** (`PhpMyAdminManager.detect()`): memeriksa ABI arm64, binary
    PHP ada + ELF AArch64 valid, aset ada di APK + ukuran/SHA-256 cocok,
-   sudah terekstrak (marker + `index.php`), `config.inc.php` ada, dan
+   sudah terekstrak (marker + `index.php`), `config.inc.php` ada,
+   phpMyAdmin pengguna di penyimpanan eksternal (lihat di atas), dan
    apakah port 8080 mendengarkan / proses PHP milik aplikasi berjalan.
    Hasilnya ditampilkan di kartu UI dan grup `phpmyadmin` RuntimeChecker.
-2. **Aktifkan**: bila belum terpasang, arsip diekstrak atomik ke folder
+2. **Aktifkan**: docroot = instalasi pengguna yang valid bila ada; bila
+   tidak, bundel dipakai dan bila belum terpasang arsip diekstrak atomik
+   ke folder
    staging `filesDir/runtime/phpmyadmin.staging` (path traversal dan
    symlink/hardlink ditolak, ukuran tiap berkas diverifikasi), lalu
    `config.inc.php` + marker ditulis dan staging ditukar dengan instalasi

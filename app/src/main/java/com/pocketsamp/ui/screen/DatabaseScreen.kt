@@ -77,6 +77,8 @@ import com.pocketsamp.data.AppPreferencesState
 import com.pocketsamp.db.PhpMyAdminDetection
 import com.pocketsamp.db.PhpMyAdminState
 import com.pocketsamp.db.PhpMyAdminStatus
+import com.pocketsamp.db.UserPhpMyAdminState
+import com.pocketsamp.storage.StoragePermissionHelper
 import com.pocketsamp.server.DbRuntimeSnapshot
 import com.pocketsamp.server.ServiceStatus
 import com.pocketsamp.ui.components.PocketCard
@@ -127,6 +129,7 @@ fun DatabaseScreen(
     isPhpMyAdminBusy: Boolean,
     onStartPhpMyAdmin: () -> Unit,
     onStopPhpMyAdmin: () -> Unit,
+    onRefreshPhpMyAdminDetection: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val selectedDb = uiState.selectedDatabase
@@ -400,7 +403,8 @@ fun DatabaseScreen(
                     isBusy = isPhpMyAdminBusy,
                     mariaDbRunning = dbSnapshot.status == ServiceStatus.RUNNING,
                     onStart = onStartPhpMyAdmin,
-                    onStop = onStopPhpMyAdmin
+                    onStop = onStopPhpMyAdmin,
+                    onRefreshDetection = onRefreshPhpMyAdminDetection
                 )
 
                 PocketCard(contentPadding = PaddingValues(0.dp)) {
@@ -708,7 +712,8 @@ private fun PhpMyAdminCard(
     isBusy: Boolean,
     mariaDbRunning: Boolean,
     onStart: () -> Unit,
-    onStop: () -> Unit
+    onStop: () -> Unit,
+    onRefreshDetection: () -> Unit
 ) {
     val context = LocalContext.current
     var openError by remember { mutableStateOf<String?>(null) }
@@ -721,6 +726,9 @@ private fun PhpMyAdminCard(
     // kembali dari dialog/pengaturan baterai.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         batteryExempt = isIgnoringBatteryOptimizations(context)
+        // Kembali dari pengaturan akses file: deteksi ulang
+        // phpMyAdmin pengguna.
+        onRefreshDetection()
     }
     val running = state is PhpMyAdminState.Running
     val starting = state is PhpMyAdminState.Starting || isBusy
@@ -754,7 +762,9 @@ private fun PhpMyAdminCard(
     val canEnable = !starting && !running && detection != null &&
         detection.status != PhpMyAdminStatus.UNAVAILABLE &&
         detection.status != PhpMyAdminStatus.ASSET_BROKEN &&
-        detection.status != PhpMyAdminStatus.PORT_IN_USE
+        detection.status != PhpMyAdminStatus.PORT_IN_USE &&
+        detection.userPhpMyAdmin.state !=
+            UserPhpMyAdminState.FOUND_NO_PERMISSION
 
     PocketCard {
         Column(verticalArrangement = Arrangement.spacedBy(PocketSampDimens.Space12)) {
@@ -800,6 +810,73 @@ private fun PhpMyAdminCard(
                     PocketSampColors.TextSecondary
                 }
             )
+            // Sumber phpMyAdmin yang dipakai: instalasi pengguna
+            // diprioritaskan, bundel Pocket hanya cadangan.
+            when (detection?.userPhpMyAdmin?.state) {
+                UserPhpMyAdminState.FOUND -> {
+                    val install = detection.userPhpMyAdmin.install
+                    if (install != null) {
+                        Text(
+                            text = if (install.version != null) {
+                                stringResource(
+                                    R.string.phpmyadmin_source_user_version,
+                                    install.path,
+                                    install.version
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.phpmyadmin_source_user,
+                                    install.path
+                                )
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PocketSampColors.TextSecondary
+                        )
+                    }
+                }
+                UserPhpMyAdminState.FOUND_NO_PERMISSION,
+                UserPhpMyAdminState.UNKNOWN_NO_PERMISSION -> {
+                    Text(
+                        text = if (
+                            detection.userPhpMyAdmin.state ==
+                            UserPhpMyAdminState.FOUND_NO_PERMISSION
+                        ) {
+                            stringResource(
+                                R.string.phpmyadmin_user_no_permission,
+                                detection.userPhpMyAdmin
+                                    .unreadableCandidatePath.orEmpty()
+                            )
+                        } else {
+                            stringResource(
+                                R.string.phpmyadmin_user_unknown_permission
+                            )
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = PocketSampColors.StatusWarning
+                    )
+                    PocketSecondaryButton(
+                        text = stringResource(
+                            R.string.phpmyadmin_storage_allow
+                        ),
+                        onClick = {
+                            openError = null
+                            if (!requestAllFilesAccess(context)) {
+                                openError = context.getString(
+                                    R.string.phpmyadmin_storage_open_failed
+                                )
+                            }
+                        },
+                        testTag = "phpmyadmin_storage_button",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                UserPhpMyAdminState.NOT_FOUND -> Text(
+                    text = stringResource(R.string.phpmyadmin_source_bundled),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PocketSampColors.TextSecondary
+                )
+                null -> Unit
+            }
             if (state is PhpMyAdminState.Running && state.lastHttpCode != null) {
                 Text(
                     text = stringResource(
@@ -924,4 +1001,20 @@ private fun requestIgnoreBatteryOptimizations(context: Context): Boolean {
     if (runCatching { context.startActivity(direct) }.isSuccess) return true
     val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
     return runCatching { context.startActivity(fallback) }.isSuccess
+}
+
+/**
+ * Buka pengaturan akses semua file untuk package ini (agar folder
+ * phpMyAdmin pengguna terbaca). Fallback ke daftar umum, lalu detail
+ * aplikasi. False bila semuanya gagal dibuka.
+ */
+private fun requestAllFilesAccess(context: Context): Boolean {
+    val intents = listOf(
+        StoragePermissionHelper.createManageAllFilesIntent(context),
+        StoragePermissionHelper.createManageAllFilesFallbackIntent(),
+        StoragePermissionHelper.createAppDetailsIntent(context)
+    )
+    return intents.any { intent ->
+        runCatching { context.startActivity(intent) }.isSuccess
+    }
 }

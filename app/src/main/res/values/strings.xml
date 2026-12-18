@@ -209,5 +209,12 @@
     <string name="phpmyadmin_watchdog_restarting">Proses PHP mati, memulai ulang (restart ke-%1$d)...</string>
     <string name="phpmyadmin_battery_warning">Aplikasi belum dikecualikan dari optimasi baterai. Android/OEM bisa mematikan phpMyAdmin sendiri saat di background. Izinkan agar tetap hidup.</string>
     <string name="phpmyadmin_battery_allow">Izinkan</string>
+    <string name="phpmyadmin_source_user">phpMyAdmin pengguna: %1$s</string>
+    <string name="phpmyadmin_source_user_version">phpMyAdmin pengguna: %1$s (versi %2$s)</string>
+    <string name="phpmyadmin_source_bundled">phpMyAdmin pengguna tidak ditemukan, memakai phpMyAdmin bawaan Pocket</string>
+    <string name="phpmyadmin_user_no_permission">phpMyAdmin ditemukan di %1$s, tapi belum ada izin akses file. Izinkan akses semua file agar phpMyAdmin kamu yang dijalankan.</string>
+    <string name="phpmyadmin_user_unknown_permission">Belum bisa memeriksa phpMyAdmin di penyimpanan (mis. htdocs/phpmyadmin) karena izin akses semua file belum diberikan. Tanpa izin, yang dipakai phpMyAdmin bawaan Pocket.</string>
+    <string name="phpmyadmin_storage_allow">Izinkan akses file</string>
+    <string name="phpmyadmin_storage_open_failed">Gagal membuka pengaturan akses file. Buka manual: Pengaturan &gt; Aplikasi &gt; PocketSamp &gt; Izin &gt; Akses semua file.</string>
     <string name="phpmyadmin_battery_open_failed">Gagal membuka pengaturan baterai. Buka manual: Pengaturan &gt; Aplikasi &gt; PocketSamp &gt; Baterai &gt; Tidak dibatasi.</string>
 </resources>
