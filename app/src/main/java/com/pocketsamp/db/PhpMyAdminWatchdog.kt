@@ -28,7 +28,7 @@ object PhpMyAdminWatchdog {
      * [AppConstants.PHPMYADMIN_WATCHDOG_MAX_DELAY_MS]; pengguna tetap
      * bisa menonaktifkan kapan pun dari UI/notifikasi.
      */
-    fun decide(consecutiveRestarts: Int, healthyDurationMs: Long): Decision {
+    fun decide(consecutiveRestarts: Int, healthyDurationMs: Long): Decision.Restart {
         val effectiveRestarts =
             if (healthyDurationMs >= AppConstants.PHPMYADMIN_WATCHDOG_RESET_HEALTHY_MS) {
                 0
