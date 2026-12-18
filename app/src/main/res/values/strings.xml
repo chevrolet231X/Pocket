@@ -208,6 +208,12 @@
     <string name="phpmyadmin_log_tail_title">Log server PHP terakhir:</string>
     <string name="phpmyadmin_copy_log">Salin log</string>
     <string name="phpmyadmin_log_copied">Log tersalin, tempel di chat untuk diagnosis.</string>
+    <string name="terminal_title">Terminal (Run CMD)</string>
+    <string name="terminal_desc">Jalankan perintah shell sebagai aplikasi Pocket. Binary bawaan ada di $POCKET_NATIVE (libphp.so, libphpsupervisor.so, libmariadbd.so), folder data di $POCKET_FILES. Contoh: $POCKET_NATIVE/libphpsupervisor.so $POCKET_NATIVE/libphp.so -v</string>
+    <string name="terminal_hint">Perintah, mis. ls /storage/emulated/0/htdocs</string>
+    <string name="terminal_run">Jalankan</string>
+    <string name="terminal_stop">Hentikan</string>
+    <string name="terminal_clear">Bersihkan output</string>
     <string name="phpmyadmin_watchdog_restarting">Proses PHP mati, memulai ulang (restart ke-%1$d)...</string>
     <string name="phpmyadmin_battery_warning">Aplikasi belum dikecualikan dari optimasi baterai. Android/OEM bisa mematikan phpMyAdmin sendiri saat di background. Izinkan agar tetap hidup.</string>
     <string name="phpmyadmin_battery_allow">Izinkan</string>

@@ -52,6 +52,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -96,6 +97,9 @@ import com.pocketsamp.ui.theme.PocketSampDimens
 import com.pocketsamp.ui.theme.PocketSampRadii
 import com.pocketsamp.viewmodel.DatabaseDetailTab
 import com.pocketsamp.viewmodel.DatabaseUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DatabaseScreen(
@@ -407,6 +411,8 @@ fun DatabaseScreen(
                     onRefreshDetection = onRefreshPhpMyAdminDetection
                 )
 
+                TerminalCard()
+
                 PocketCard(contentPadding = PaddingValues(0.dp)) {
                     PocketNavigationRow(
                         icon = Icons.Outlined.Memory,
@@ -700,6 +706,131 @@ private fun BufferPoolBottomSheet(
                         modifier = Modifier.padding(horizontal = PocketSampDimens.Space20)
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Terminal sederhana (Run CMD): jalankan perintah shell sebagai
+ * aplikasi Pocket, output tampil langsung. Untuk diagnosis dan
+ * menjalankan binary bawaan manual, mis. PHP di bawah supervisor.
+ * Bukan Termux: tidak ada paket Apache/apachectl di Pocket.
+ */
+@Composable
+private fun TerminalCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var command by remember { mutableStateOf("") }
+    var output by remember { mutableStateOf("") }
+    var running by remember { mutableStateOf(false) }
+    var process by remember { mutableStateOf<Process?>(null) }
+
+    PocketCard {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(PocketSampDimens.Space12)
+        ) {
+            Text(
+                text = stringResource(R.string.terminal_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = PocketSampColors.TextPrimary
+            )
+            Text(
+                text = stringResource(R.string.terminal_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = PocketSampColors.TextSecondary
+            )
+            PocketTextField(
+                value = command,
+                onValueChange = { command = it },
+                label = stringResource(R.string.terminal_hint),
+                testTag = "terminal_command_input",
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (running) {
+                PocketSecondaryButton(
+                    text = stringResource(R.string.terminal_stop),
+                    onClick = { process?.destroy() },
+                    icon = Icons.Outlined.Stop,
+                    testTag = "terminal_stop_button",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                PocketPrimaryButton(
+                    text = stringResource(R.string.terminal_run),
+                    onClick = {
+                        val cmd = command.trim()
+                        if (cmd.isEmpty()) return@PocketPrimaryButton
+                        running = true
+                        output += "\$ $cmd\n"
+                        scope.launch(Dispatchers.IO) {
+                            val nativeDir =
+                                context.applicationInfo.nativeLibraryDir
+                            val proc = runCatching {
+                                ProcessBuilder("/system/bin/sh", "-c", cmd)
+                                    .redirectErrorStream(true)
+                                    .apply {
+                                        environment()["PATH"] =
+                                            "$nativeDir:/system/bin:/system/xbin"
+                                        environment()["HOME"] =
+                                            context.filesDir.absolutePath
+                                        environment()["POCKET_NATIVE"] =
+                                            nativeDir
+                                        environment()["POCKET_FILES"] =
+                                            context.filesDir.absolutePath
+                                        directory(context.filesDir)
+                                    }
+                                    .start()
+                            }.getOrElse { e ->
+                                withContext(Dispatchers.Main) {
+                                    output += "Gagal menjalankan: " +
+                                        "${e.message}\n"
+                                    running = false
+                                }
+                                return@launch
+                            }
+                            withContext(Dispatchers.Main) { process = proc }
+                            runCatching { proc.outputStream.close() }
+                            proc.inputStream.bufferedReader().useLines {
+                                lines ->
+                                lines.forEach { line ->
+                                    scope.launch(Dispatchers.Main) {
+                                        output = (output + line + "\n")
+                                            .takeLast(20_000)
+                                    }
+                                }
+                            }
+                            val exit = runCatching { proc.waitFor() }
+                                .getOrNull()
+                            withContext(Dispatchers.Main) {
+                                output += "[exit $exit]\n"
+                                running = false
+                                process = null
+                            }
+                        }
+                    },
+                    enabled = command.isNotBlank(),
+                    icon = Icons.Outlined.PlayArrow,
+                    testTag = "terminal_run_button",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (output.isNotBlank()) {
+                SelectionContainer {
+                    Text(
+                        text = output,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace
+                        ),
+                        color = PocketSampColors.TextSecondary
+                    )
+                }
+                PocketSecondaryButton(
+                    text = stringResource(R.string.terminal_clear),
+                    onClick = { output = "" },
+                    testTag = "terminal_clear_button",
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
