@@ -1,4 +1,80 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.net.URL
+import java.security.MessageDigest
+
+// phpMyAdmin: binary PHP statis (31,8 MB) dan arsip phpMyAdmin tidak
+// di-commit ke repo. Gradle mengunduhnya saat build dari URL resmi
+// yang dipin versinya, memverifikasi SHA-256, lalu menaruhnya di
+// folder generated yang ikut dipaketkan ke APK.
+val phpMyAdminGenDir = layout.buildDirectory.dir("generated/phpmyadmin")
+val phpArchiveUrl =
+  "https://dl.static-php.dev/static-php-cli/bulk/php-8.3.32-cli-linux-aarch64.tar.gz"
+val phpArchiveSha256 =
+  "4c29858ecfa30d93e854d17494f422b593afa6da8ec80ae979191e69604dc955"
+val phpBinarySha256 =
+  "fb6c16b09aac80f90d2ff450c00ad278bac172129ed61073bce6cd365277aae3"
+val phpMyAdminAssetUrl =
+  "https://files.phpmyadmin.net/phpMyAdmin/5.2.3/phpMyAdmin-5.2.3-english.tar.xz"
+val phpMyAdminAssetSha256 =
+  "6bc0a920df4397b6b25a088428697ccb7514b8f19eb02def5f193dd8f8256f57"
+
+fun sha256Of(file: java.io.File): String {
+  val digest = MessageDigest.getInstance("SHA-256")
+  file.inputStream().use { input ->
+    val buffer = ByteArray(64 * 1024)
+    while (true) {
+      val read = input.read(buffer)
+      if (read <= 0) break
+      digest.update(buffer, 0, read)
+    }
+  }
+  return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+fun downloadVerified(url: String, sha256: String, dest: java.io.File) {
+  if (dest.isFile && sha256Of(dest) == sha256) return
+  dest.parentFile.mkdirs()
+  val tmp = java.io.File(dest.parentFile, dest.name + ".download")
+  URL(url).openStream().use { input ->
+    tmp.outputStream().use { output -> input.copyTo(output) }
+  }
+  val actual = sha256Of(tmp)
+  check(actual == sha256) {
+    "SHA-256 tidak cocok untuk $url: dapat $actual, harusnya $sha256"
+  }
+  if (dest.exists()) dest.delete()
+  check(tmp.renameTo(dest)) { "Gagal memindahkan hasil unduhan ke $dest" }
+}
+
+val downloadPhpMyAdminRuntime = tasks.register("downloadPhpMyAdminRuntime") {
+  description = "Unduh PHP statis + phpMyAdmin (terverifikasi SHA-256) untuk dipaketkan ke APK"
+  val genDir = phpMyAdminGenDir.get().asFile
+  val libPhp = java.io.File(genDir, "jniLibs/arm64-v8a/libphp.so")
+  val asset = java.io.File(genDir, "assets/phpmyadmin.tar.xz")
+  outputs.files(libPhp, asset)
+  doLast {
+    downloadVerified(phpMyAdminAssetUrl, phpMyAdminAssetSha256, asset)
+    if (!libPhp.isFile || sha256Of(libPhp) != phpBinarySha256) {
+      val archive = java.io.File(genDir, "php-8.3.32-cli-linux-aarch64.tar.gz")
+      downloadVerified(phpArchiveUrl, phpArchiveSha256, archive)
+      val extractDir = java.io.File(genDir, "php-extract")
+      extractDir.deleteRecursively()
+      extractDir.mkdirs()
+      copy {
+        from(tarTree(resources.gzip(archive)))
+        into(extractDir)
+      }
+      val php = java.io.File(extractDir, "php")
+      check(php.isFile) { "Binary php tidak ditemukan di arsip $archive" }
+      check(sha256Of(php) == phpBinarySha256) { "SHA-256 binary php tidak cocok" }
+      libPhp.parentFile.mkdirs()
+      php.copyTo(libPhp, overwrite = true)
+      libPhp.setExecutable(true, false)
+    }
+  }
+}
+
+tasks.named("preBuild") { dependsOn(downloadPhpMyAdminRuntime) }
 
 plugins {
   alias(libs.plugins.android.application)
@@ -16,8 +92,8 @@ android {
     applicationId = "com.aistudio.pocketsamp.vqmzrk"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.1"
+    versionCode = 3
+    versionName = "1.2"
 
     ndk {
       abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -81,6 +157,13 @@ android {
     // Arsip runtime sudah terkompresi XZ; jangan dikompresi ulang oleh AAPT
     // supaya aset tersimpan apa adanya dan bisa diverifikasi checker.
     noCompress += listOf("xz")
+  }
+  sourceSets {
+    getByName("main") {
+      // Hasil unduhan task downloadPhpMyAdminRuntime: libphp.so + aset phpmyadmin.tar.xz
+      jniLibs.srcDirs(phpMyAdminGenDir.get().dir("jniLibs").asFile)
+      assets.srcDirs(phpMyAdminGenDir.get().dir("assets").asFile)
+    }
   }
 }
 

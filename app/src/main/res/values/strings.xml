@@ -185,4 +185,20 @@
     <string name="option_selected_cd">Terpilih</string>
     <string name="server_db_check_running">Cek</string>
     <string name="server_waiting_mariadb">Menyiapkan MariaDB sebelum menjalankan server...</string>
+    <!-- phpMyAdmin -->
+    <string name="phpmyadmin_title">phpMyAdmin</string>
+    <string name="phpmyadmin_desc">Kelola database lewat browser di %1$s. Hanya bisa diakses dari perangkat ini (127.0.0.1).</string>
+    <string name="phpmyadmin_detecting">Mendeteksi phpMyAdmin...</string>
+    <string name="phpmyadmin_status_installed">Sudah terpasang, belum aktif</string>
+    <string name="phpmyadmin_status_not_installed">Belum terpasang, akan diekstrak saat diaktifkan</string>
+    <string name="phpmyadmin_status_running">Aktif di %1$s</string>
+    <string name="phpmyadmin_status_starting">Mengaktifkan phpMyAdmin...</string>
+    <string name="phpmyadmin_status_unavailable">Tidak tersedia di perangkat ini (butuh arm64)</string>
+    <string name="phpmyadmin_status_asset_broken">Aset phpMyAdmin di APK hilang atau rusak</string>
+    <string name="phpmyadmin_status_port_in_use">Port %1$d dipakai proses lain</string>
+    <string name="phpmyadmin_enable">Aktifkan phpMyAdmin</string>
+    <string name="phpmyadmin_disable">Nonaktifkan phpMyAdmin</string>
+    <string name="phpmyadmin_open">Buka phpMyAdmin</string>
+    <string name="phpmyadmin_mariadb_warning">MariaDB belum jalan. phpMyAdmin bisa diaktifkan, tapi login database akan gagal sampai MariaDB dinyalakan.</string>
+    <string name="phpmyadmin_open_failed">Tidak ada browser yang bisa membuka %1$s</string>
 </resources>

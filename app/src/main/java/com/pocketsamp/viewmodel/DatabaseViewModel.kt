@@ -9,6 +9,8 @@ import com.pocketsamp.R
 import com.pocketsamp.core.AppConstants
 import com.pocketsamp.core.AppContainer
 import com.pocketsamp.data.AppPreferencesState
+import com.pocketsamp.db.PhpMyAdminDetection
+import com.pocketsamp.db.PhpMyAdminState
 import com.pocketsamp.db.SqlQueryResult
 import com.pocketsamp.db.TableColumnMeta
 import com.pocketsamp.server.DbRuntimeSnapshot
@@ -56,6 +58,16 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     private val profileRepository = container.profileRepository
     private val databaseController = container.databaseController
     private val mariaDbClient = container.mariaDbClient
+    private val phpMyAdminManager = container.phpMyAdminManager
+
+    val phpMyAdminState: StateFlow<PhpMyAdminState> = phpMyAdminManager.state
+
+    private val _phpMyAdminDetection = MutableStateFlow<PhpMyAdminDetection?>(null)
+    val phpMyAdminDetection: StateFlow<PhpMyAdminDetection?> =
+        _phpMyAdminDetection.asStateFlow()
+
+    private val _isPhpMyAdminBusy = MutableStateFlow(false)
+    val isPhpMyAdminBusy: StateFlow<Boolean> = _isPhpMyAdminBusy.asStateFlow()
 
     val dbSnapshot: StateFlow<DbRuntimeSnapshot> = databaseController.snapshot
     val preferencesState: StateFlow<AppPreferencesState> = profileRepository.preferencesFlow
@@ -69,6 +81,7 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     val uiState: StateFlow<DatabaseUiState> = _uiState.asStateFlow()
 
     init {
+        refreshPhpMyAdminDetection()
         viewModelScope.launch {
             dbSnapshot
                 .distinctUntilChangedBy { it.status }
@@ -89,6 +102,41 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 }
+        }
+    }
+
+    fun refreshPhpMyAdminDetection() {
+        viewModelScope.launch {
+            _phpMyAdminDetection.value = phpMyAdminManager.detect()
+        }
+    }
+
+    fun startPhpMyAdmin() {
+        if (_isPhpMyAdminBusy.value) return
+        viewModelScope.launch {
+            _isPhpMyAdminBusy.value = true
+            _uiState.update { it.copy(feedbackMessage = null) }
+            val result = phpMyAdminManager.start()
+            _isPhpMyAdminBusy.value = false
+            result.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = err.message ?: err.javaClass.simpleName,
+                        feedbackIsError = true
+                    )
+                }
+            }
+            refreshPhpMyAdminDetection()
+        }
+    }
+
+    fun stopPhpMyAdmin() {
+        if (_isPhpMyAdminBusy.value) return
+        viewModelScope.launch {
+            _isPhpMyAdminBusy.value = true
+            phpMyAdminManager.stop()
+            _isPhpMyAdminBusy.value = false
+            refreshPhpMyAdminDetection()
         }
     }
 

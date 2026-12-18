@@ -129,6 +129,9 @@ fun PocketSampApp(
 
     val configUiState by configViewModel.uiState.collectAsStateWithLifecycle()
     val dbUiState by databaseViewModel.uiState.collectAsStateWithLifecycle()
+    val phpMyAdminState by databaseViewModel.phpMyAdminState.collectAsStateWithLifecycle()
+    val phpMyAdminDetection by databaseViewModel.phpMyAdminDetection.collectAsStateWithLifecycle()
+    val isPhpMyAdminBusy by databaseViewModel.isPhpMyAdminBusy.collectAsStateWithLifecycle()
     val dbPrefsState by databaseViewModel.preferencesState.collectAsStateWithLifecycle()
 
     fun navigateTopLevel(route: String) {
@@ -259,7 +262,12 @@ fun PocketSampApp(
                             onDeleteRow = databaseViewModel::deleteRow,
                             onSqlInputChange = databaseViewModel::updateSqlInput,
                             onExecuteSql = databaseViewModel::executeSql,
-                            onDismissFeedback = databaseViewModel::clearFeedback
+                            onDismissFeedback = databaseViewModel::clearFeedback,
+                            phpMyAdminState = phpMyAdminState,
+                            phpMyAdminDetection = phpMyAdminDetection,
+                            isPhpMyAdminBusy = isPhpMyAdminBusy,
+                            onStartPhpMyAdmin = databaseViewModel::startPhpMyAdmin,
+                            onStopPhpMyAdmin = databaseViewModel::stopPhpMyAdmin
                         )
                     }
                 }

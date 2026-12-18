@@ -1,5 +1,7 @@
 package com.pocketsamp.ui.screen
 
+import android.content.Intent
+import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
@@ -64,6 +67,9 @@ import com.pocketsamp.R
 import com.pocketsamp.core.AppConstants
 import com.pocketsamp.core.ProcessUtils
 import com.pocketsamp.data.AppPreferencesState
+import com.pocketsamp.db.PhpMyAdminDetection
+import com.pocketsamp.db.PhpMyAdminState
+import com.pocketsamp.db.PhpMyAdminStatus
 import com.pocketsamp.server.DbRuntimeSnapshot
 import com.pocketsamp.server.ServiceStatus
 import com.pocketsamp.ui.components.PocketCard
@@ -109,6 +115,11 @@ fun DatabaseScreen(
     onSqlInputChange: (String) -> Unit,
     onExecuteSql: () -> Unit,
     onDismissFeedback: () -> Unit,
+    phpMyAdminState: PhpMyAdminState,
+    phpMyAdminDetection: PhpMyAdminDetection?,
+    isPhpMyAdminBusy: Boolean,
+    onStartPhpMyAdmin: () -> Unit,
+    onStopPhpMyAdmin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val selectedDb = uiState.selectedDatabase
@@ -374,6 +385,16 @@ fun DatabaseScreen(
                         }
                     }
                 }
+
+
+                PhpMyAdminCard(
+                    state = phpMyAdminState,
+                    detection = phpMyAdminDetection,
+                    isBusy = isPhpMyAdminBusy,
+                    mariaDbRunning = dbSnapshot.status == ServiceStatus.RUNNING,
+                    onStart = onStartPhpMyAdmin,
+                    onStop = onStopPhpMyAdmin
+                )
 
                 PocketCard(contentPadding = PaddingValues(0.dp)) {
                     PocketNavigationRow(
@@ -668,6 +689,152 @@ private fun BufferPoolBottomSheet(
                         modifier = Modifier.padding(horizontal = PocketSampDimens.Space20)
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhpMyAdminCard(
+    state: PhpMyAdminState,
+    detection: PhpMyAdminDetection?,
+    isBusy: Boolean,
+    mariaDbRunning: Boolean,
+    onStart: () -> Unit,
+    onStop: () -> Unit
+) {
+    val context = LocalContext.current
+    var openError by remember { mutableStateOf<String?>(null) }
+    val running = state is PhpMyAdminState.Running
+    val starting = state is PhpMyAdminState.Starting || isBusy
+    val statusText = when {
+        state is PhpMyAdminState.Running ->
+            stringResource(R.string.phpmyadmin_status_running, state.url)
+        state is PhpMyAdminState.Starting ->
+            stringResource(R.string.phpmyadmin_status_starting)
+        state is PhpMyAdminState.Error -> state.detail
+        detection == null -> stringResource(R.string.phpmyadmin_detecting)
+        else -> when (detection.status) {
+            PhpMyAdminStatus.UNAVAILABLE ->
+                stringResource(R.string.phpmyadmin_status_unavailable)
+            PhpMyAdminStatus.ASSET_BROKEN ->
+                stringResource(R.string.phpmyadmin_status_asset_broken)
+            PhpMyAdminStatus.NOT_INSTALLED ->
+                stringResource(R.string.phpmyadmin_status_not_installed)
+            PhpMyAdminStatus.INSTALLED ->
+                stringResource(R.string.phpmyadmin_status_installed)
+            PhpMyAdminStatus.RUNNING ->
+                stringResource(
+                    R.string.phpmyadmin_status_running,
+                    AppConstants.PHPMYADMIN_URL
+                )
+            PhpMyAdminStatus.PORT_IN_USE -> stringResource(
+                R.string.phpmyadmin_status_port_in_use,
+                AppConstants.PHPMYADMIN_PORT
+            )
+        }
+    }
+    val canEnable = !starting && !running && detection != null &&
+        detection.status != PhpMyAdminStatus.UNAVAILABLE &&
+        detection.status != PhpMyAdminStatus.ASSET_BROKEN &&
+        detection.status != PhpMyAdminStatus.PORT_IN_USE
+
+    PocketCard {
+        Column(verticalArrangement = Arrangement.spacedBy(PocketSampDimens.Space12)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Language,
+                    contentDescription = null,
+                    tint = PocketSampColors.AccentBorder,
+                    modifier = Modifier.size(PocketSampDimens.IconSize)
+                )
+                Spacer(modifier = Modifier.width(PocketSampDimens.Space12))
+                Text(
+                    text = stringResource(R.string.phpmyadmin_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = PocketSampColors.TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                if (starting) {
+                    CircularProgressIndicator(
+                        color = PocketSampColors.AccentBlue,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(PocketSampDimens.IconSize)
+                    )
+                }
+            }
+            Text(
+                text = stringResource(
+                    R.string.phpmyadmin_desc,
+                    AppConstants.PHPMYADMIN_URL
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = PocketSampColors.TextSecondary
+            )
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (state is PhpMyAdminState.Error) {
+                    PocketSampColors.StatusWarning
+                } else {
+                    PocketSampColors.TextSecondary
+                }
+            )
+            if (!mariaDbRunning) {
+                Text(
+                    text = stringResource(R.string.phpmyadmin_mariadb_warning),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PocketSampColors.StatusWarning
+                )
+            }
+            openError?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PocketSampColors.StatusWarning
+                )
+            }
+            if (running) {
+                PocketPrimaryButton(
+                    text = stringResource(R.string.phpmyadmin_open),
+                    onClick = {
+                        openError = null
+                        val intent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse(AppConstants.PHPMYADMIN_URL)
+                        )
+                        runCatching { context.startActivity(intent) }
+                            .onFailure {
+                                openError = context.getString(
+                                    R.string.phpmyadmin_open_failed,
+                                    AppConstants.PHPMYADMIN_URL
+                                )
+                            }
+                    },
+                    icon = Icons.Outlined.Language,
+                    testTag = "phpmyadmin_open_button",
+                    modifier = Modifier.fillMaxWidth()
+                )
+                PocketSecondaryButton(
+                    text = stringResource(R.string.phpmyadmin_disable),
+                    onClick = onStop,
+                    enabled = !isBusy,
+                    icon = Icons.Outlined.Stop,
+                    testTag = "phpmyadmin_stop_button",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                PocketPrimaryButton(
+                    text = stringResource(R.string.phpmyadmin_enable),
+                    onClick = onStart,
+                    enabled = canEnable,
+                    icon = Icons.Outlined.PlayArrow,
+                    testTag = "phpmyadmin_start_button",
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }

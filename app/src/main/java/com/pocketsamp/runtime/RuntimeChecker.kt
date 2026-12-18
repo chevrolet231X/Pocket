@@ -59,6 +59,7 @@ data class RuntimeCheckReport(
         const val GROUP_NATIVE = "native"
         const val GROUP_SYSROOT = "sysroot"
         const val GROUP_MARIADB = "mariadb"
+        const val GROUP_PHPMYADMIN = "phpmyadmin"
 
         /** Grup yang kegagalannya tidak bisa diperbaiki dengan ekstraksi ulang. */
         val BLOCKING_GROUPS = setOf(GROUP_DEVICE, GROUP_ASSET, GROUP_NATIVE)
@@ -80,6 +81,11 @@ data class RuntimeCheckReport(
  * 4. Sysroot    - marker versi, ld-linux + libc/libm/libstdc++ ter-resolve
  *                 (symlink tidak putus), shim i386 valid, etc/ lengkap.
  * 5. MariaDB    - marker versi, errmsg.sys dan SQL sistem ada dan berisi.
+ * 6. phpMyAdmin - fitur opsional (hanya arm64): binary PHP, aset arsip,
+ *                 instalasi terekstrak, config. Belum terekstrak atau ABI
+ *                 32-bit hanya WARN; aset hilang/rusak FAIL karena berarti
+ *                 APK rusak. Grup ini sengaja TIDAK masuk BLOCKING_GROUPS
+ *                 dan tidak menentukan kesiapan runtime inti.
  */
 class RuntimeChecker(private val context: Context) {
 
@@ -90,6 +96,7 @@ class RuntimeChecker(private val context: Context) {
         checkNativeBinaries(paths, items)
         checkSysroot(paths, items)
         checkMariaDbAssets(paths, items)
+        checkPhpMyAdmin(items)
         return RuntimeCheckReport(items)
     }
 
@@ -130,6 +137,7 @@ class RuntimeChecker(private val context: Context) {
 
         checkOneAsset(
             items = items,
+            group = RuntimeCheckReport.GROUP_ASSET,
             id = "asset_sysroot",
             assetName = AppConstants.SYSROOT_ARCHIVE_ASSET,
             expectedSize = AppConstants.SYSROOT_ARCHIVE_SIZE_BYTES,
@@ -138,6 +146,7 @@ class RuntimeChecker(private val context: Context) {
         )
         checkOneAsset(
             items = items,
+            group = RuntimeCheckReport.GROUP_ASSET,
             id = "asset_mariadb",
             assetName = AppConstants.MARIADB_ASSETS_ARCHIVE,
             expectedSize = AppConstants.MARIADB_ASSETS_SIZE_BYTES,
@@ -148,6 +157,7 @@ class RuntimeChecker(private val context: Context) {
 
     private fun checkOneAsset(
         items: MutableList<RuntimeCheckItem>,
+        group: String,
         id: String,
         assetName: String,
         expectedSize: Long,
@@ -158,7 +168,7 @@ class RuntimeChecker(private val context: Context) {
         if (assetName !in available) {
             items += RuntimeCheckItem(
                 id = id,
-                group = RuntimeCheckReport.GROUP_ASSET,
+                group = group,
                 label = label,
                 status = RuntimeCheckStatus.FAIL,
                 detail = "tidak ada di APK. Aset tersedia: " +
@@ -194,7 +204,7 @@ class RuntimeChecker(private val context: Context) {
             if (sha != expectedSha256) problems += "SHA-256 tidak cocok ($sha)"
             items += RuntimeCheckItem(
                 id = id,
-                group = RuntimeCheckReport.GROUP_ASSET,
+                group = group,
                 label = label,
                 status = if (problems.isEmpty()) {
                     RuntimeCheckStatus.PASS
@@ -210,7 +220,7 @@ class RuntimeChecker(private val context: Context) {
         } catch (e: Exception) {
             items += RuntimeCheckItem(
                 id = id,
-                group = RuntimeCheckReport.GROUP_ASSET,
+                group = group,
                 label = label,
                 status = RuntimeCheckStatus.FAIL,
                 detail = "gagal dibaca: ${e.javaClass.simpleName}: ${e.message}"
@@ -317,6 +327,94 @@ class RuntimeChecker(private val context: Context) {
             group = RuntimeCheckReport.GROUP_MARIADB,
             label = "mysql_system_tables_data.sql",
             file = File(paths.mariadbAssetsDir, "init/mysql_system_tables_data.sql")
+        )
+    }
+
+    private fun checkPhpMyAdmin(items: MutableList<RuntimeCheckItem>) {
+        val group = RuntimeCheckReport.GROUP_PHPMYADMIN
+        val abis = Build.SUPPORTED_ABIS?.toList().orEmpty()
+        val arm64 = "arm64-v8a" in abis
+        val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+        val phpBinary = File(nativeDir, AppConstants.LIB_PHP)
+
+        if (!arm64) {
+            items += RuntimeCheckItem(
+                id = "phpmyadmin_binary",
+                group = group,
+                label = "Binary PHP (${AppConstants.LIB_PHP})",
+                status = RuntimeCheckStatus.WARN,
+                detail = "phpMyAdmin hanya tersedia di arm64-v8a, " +
+                    "ABI perangkat: ${abis.joinToString(", ")}"
+            )
+        } else {
+            items += checkElfFile(
+                id = "phpmyadmin_binary",
+                group = group,
+                label = "Binary PHP ${AppConstants.PHP_VERSION} " +
+                    "(${AppConstants.LIB_PHP})",
+                file = phpBinary,
+                expectedMachine = ELF_MACHINE_AARCH64,
+                warnIfNotExecutable = true
+            )
+        }
+
+        val available = runCatching {
+            context.assets.list("")?.toList().orEmpty()
+        }.getOrDefault(emptyList())
+        checkOneAsset(
+            items = items,
+            group = group,
+            id = "phpmyadmin_asset",
+            assetName = AppConstants.PHPMYADMIN_ARCHIVE_ASSET,
+            expectedSize = AppConstants.PHPMYADMIN_ARCHIVE_SIZE_BYTES,
+            expectedSha256 = AppConstants.PHPMYADMIN_ARCHIVE_SHA256,
+            available = available
+        )
+
+        val installDir = File(
+            File(context.filesDir, AppConstants.RUNTIME_DIR),
+            AppConstants.PHPMYADMIN_DIR_NAME
+        )
+        val markerContent = runCatching {
+            File(installDir, AppConstants.PHPMYADMIN_MARKER).readText().trim()
+        }.getOrNull()
+        val indexOk = File(installDir, "index.php")
+            .let { it.isFile && it.length() > 0L }
+        val installed = markerContent ==
+            AppConstants.PHPMYADMIN_INSTALL_VERSION.toString() && indexOk
+        items += RuntimeCheckItem(
+            id = "phpmyadmin_installed",
+            group = group,
+            label = "phpMyAdmin ${AppConstants.PHPMYADMIN_VERSION} terpasang",
+            status = if (installed) {
+                RuntimeCheckStatus.PASS
+            } else {
+                RuntimeCheckStatus.WARN
+            },
+            detail = if (installed) {
+                "terekstrak di ${installDir.absolutePath}"
+            } else {
+                "belum terpasang, diekstrak saat pertama diaktifkan"
+            }
+        )
+
+        val configOk = File(installDir, "config.inc.php")
+            .let { it.isFile && it.length() > 0L }
+        items += RuntimeCheckItem(
+            id = "phpmyadmin_config",
+            group = group,
+            label = "config.inc.php phpMyAdmin",
+            status = if (configOk) {
+                RuntimeCheckStatus.PASS
+            } else {
+                RuntimeCheckStatus.WARN
+            },
+            detail = if (configOk) {
+                "menunjuk MariaDB ${AppConstants.MARIADB_HOST}:" +
+                    "${AppConstants.MARIADB_PORT}"
+            } else {
+                "belum ada, dibuat otomatis saat aktivasi"
+            }
         )
     }
 

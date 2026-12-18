@@ -40,6 +40,29 @@ object AppConstants {
     const val LIB_MARIADB_CLI = "libmariadb_cli.so"
     const val LIB_MARIADB_DUMP = "libmariadb_dump.so"
     const val LIB_ANDROID_SHIM = "libandroid_shim.so"
+    const val LIB_PHP = "libphp.so"
+
+    // phpMyAdmin (fitur opsional, hanya arm64): binary PHP statis di jniLibs
+    // arm64-v8a + arsip phpMyAdmin resmi sebagai aset. Deteksi keberadaannya
+    // ada di PhpMyAdminManager.detect() dan grup phpmyadmin RuntimeChecker.
+    // Kalau versi diganti: perbarui ukuran + SHA-256 aset di bawah DAN
+    // naikkan PHPMYADMIN_INSTALL_VERSION agar instalasi lama diekstrak ulang.
+    const val PHPMYADMIN_VERSION = "5.2.3"
+    const val PHP_VERSION = "8.3.32"
+    const val PHPMYADMIN_ARCHIVE_ASSET = "phpmyadmin.tar.xz"
+    const val PHPMYADMIN_ARCHIVE_SIZE_BYTES = 5518652L
+    const val PHPMYADMIN_ARCHIVE_SHA256 =
+        "6bc0a920df4397b6b25a088428697ccb7514b8f19eb02def5f193dd8f8256f57"
+    const val PHPMYADMIN_ARCHIVE_TOP_DIR = "phpMyAdmin-5.2.3-english"
+    const val PHPMYADMIN_DIR_NAME = "phpmyadmin"
+    const val PHPMYADMIN_INSTALL_VERSION = 1
+    const val PHPMYADMIN_MARKER = ".phpmyadmin_ready_v$PHPMYADMIN_INSTALL_VERSION"
+    const val PHPMYADMIN_HOST = "127.0.0.1"
+    const val PHPMYADMIN_PORT = 8080
+    const val PHPMYADMIN_URL = "http://$PHPMYADMIN_HOST:$PHPMYADMIN_PORT"
+    const val PHPMYADMIN_LOG_FILE = "phpmyadmin-server.log"
+    const val PHPMYADMIN_SECRET_FILE = "phpmyadmin-blowfish.secret"
+    const val PHPMYADMIN_READY_TIMEOUT_MS = 10000L
 
     const val DEFAULT_SAMP_EXECUTABLE = "samp03svr"
     const val SAMP_SERVER_LOG_FILE = "server_log.txt"
