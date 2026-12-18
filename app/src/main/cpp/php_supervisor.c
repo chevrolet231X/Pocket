@@ -184,7 +184,34 @@ int main(int argc, char **argv) {
             continue;
         }
 
-        /* Sinyal sungguhan: teruskan ke proses PHP. */
+        /* Sinyal sungguhan: catat alamat fault + PC untuk diagnosis
+         * crash (SIGSEGV pada request pertama, 2026-12-18), lalu
+         * teruskan ke proses PHP. */
+        if (signo == SIGSEGV || signo == SIGBUS || signo == SIGABRT ||
+            signo == SIGILL) {
+            siginfo_t info;
+            memset(&info, 0, sizeof(info));
+            ptrace(PTRACE_GETSIGINFO, pid, NULL, &info);
+#ifdef __aarch64__
+            struct user_pt_regs regs;
+            struct iovec iov = {&regs, sizeof(regs)};
+            unsigned long long pc = 0;
+            if (ptrace(PTRACE_GETREGSET, pid, (void *)NT_PRSTATUS,
+                       &iov) == 0) {
+                pc = regs.pc;
+            }
+            fprintf(stderr,
+                    "[PocketSamp] PHP kena sinyal %d code=%d "
+                    "fault_addr=%p pc=0x%llx\n",
+                    signo, info.si_code, info.si_addr, pc);
+#else
+            fprintf(stderr,
+                    "[PocketSamp] PHP kena sinyal %d code=%d "
+                    "fault_addr=%p\n",
+                    signo, info.si_code, info.si_addr);
+#endif
+            fflush(stderr);
+        }
         ptrace(PTRACE_CONT, pid, NULL, (void *)(long)signo);
     }
 

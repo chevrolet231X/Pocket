@@ -739,7 +739,7 @@ class PhpMyAdminManager(context: Context) {
                     delay(300L)
                 }
                 if (!process.isAlive) {
-                    val tail = logTail()
+                    val tail = logTail(lines = 40)
                     sharedProcess = null
                     throw IllegalStateException(
                         "Proses PHP mati saat start ${AppConstants.PHPMYADMIN_URL}" +
@@ -765,7 +765,7 @@ class PhpMyAdminManager(context: Context) {
                 sharedState.value = PhpMyAdminState.Running(
                     AppConstants.PHPMYADMIN_URL,
                     lastHttpCode = httpCode,
-                    logTail = logTail(lines = 14)
+                    logTail = logTail(lines = 40)
                 )
                 Log.i(
                     TAG,
@@ -777,7 +777,7 @@ class PhpMyAdminManager(context: Context) {
                 Log.e(TAG, "Gagal mengaktifkan phpMyAdmin", e)
                 val msg = e.message ?: e.javaClass.simpleName
                 sharedState.value =
-                    PhpMyAdminState.Error(msg, logTail = logTail())
+                    PhpMyAdminState.Error(msg, logTail = logTail(lines = 40))
                 Result.failure(e)
             }
         }
@@ -860,7 +860,7 @@ class PhpMyAdminManager(context: Context) {
         appendDiagnostic(detail)
         sharedState.value = PhpMyAdminState.Error(
             if (restarting) "$detail — watchdog memulai ulang" else detail,
-            logTail = logTail()
+            logTail = logTail(lines = 40)
         )
     }
 
