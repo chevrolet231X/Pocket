@@ -55,7 +55,7 @@ class PhpMyAdminManagerTest {
             blowfishSecret = "rahasia-uji-1234567890-abcdefghij",
             tmpDirPath = "/data/phpmyadmin/tmp"
         )
-        assertTrue(config.contains("'blowfish_secret' = 'rahasia-uji"))
+        assertTrue(config.contains("'blowfish_secret'] = 'rahasia-uji"))
         assertTrue(config.contains("'auth_type'] = 'config'"))
         assertTrue(config.contains("'host'] = '${AppConstants.MARIADB_HOST}'"))
         assertTrue(config.contains("'port'] = '${AppConstants.MARIADB_PORT}'"))
