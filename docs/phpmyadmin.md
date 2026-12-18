@@ -39,6 +39,15 @@ tidak ditemukan/tanpa izin = WARN, tidak mengunci runtime inti).
   aktivasi gagal dengan pesan jelas.
 - Session/upload/tmp selalu di internal Pocket
   (`filesDir/runtime/phpmyadmin-tmp`), bukan di folder pengguna.
+- Config pengguna umumnya `host = 'localhost'`, yang bagi mysqli berarti
+  koneksi Unix socket bawaan PHP — bukan socket MariaDB Pocket. Karena
+  itu PHP dijalankan dengan
+  `-d mysqli.default_socket=<filesDir>/mariadb/mariadb.sock` dan
+  `-d pdo_mysql.default_socket=...` yang sama, agar `localhost` di
+  config pengguna tetap nyambung ke MariaDB Pocket tanpa config itu
+  diubah. Config bundel (`host = 127.0.0.1`, TCP) tidak terpengaruh.
+  Bila config pengguna menetapkan `['socket']` atau host/port lain
+  secara eksplisit, nilai itu yang menang.
 - Membaca folder pengguna butuh **akses semua file**
   (`MANAGE_EXTERNAL_STORAGE`). Tanpa izin itu, scoped storage Android
   menyembunyikan foldernya: kartu menampilkan peringatan + tombol

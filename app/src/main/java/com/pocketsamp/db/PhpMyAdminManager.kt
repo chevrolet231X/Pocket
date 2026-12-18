@@ -624,9 +624,24 @@ class PhpMyAdminManager(context: Context) {
                 sharedState.value = PhpMyAdminState.Starting
                 val (dir, tmpDir) = resolveDocRootLocked()
                 val logFile = File(runtimeBase, AppConstants.PHPMYADMIN_LOG_FILE)
+                // Socket MariaDB Pocket (dibuat MariaDbService di
+                // filesDir/mariadb/mariadb.sock).
+                val mariaDbSocket = File(
+                    File(appContext.filesDir, AppConstants.MARIADB_HOME_DIR),
+                    AppConstants.MARIADB_SOCKET_FILE
+                ).absolutePath
 
                 val command = listOf(
                     phpBinary.absolutePath,
+                    // config.inc.php pengguna umumnya host='localhost',
+                    // yang bagi mysqli berarti koneksi Unix socket
+                    // bawaan PHP (bukan TCP 127.0.0.1 dan bukan socket
+                    // MariaDB Pocket) sehingga gagal konek. Arahkan
+                    // socket bawaan mysqli/PDO ke socket MariaDB
+                    // Pocket tanpa mengubah config pengguna; config
+                    // bundel yang host-nya 127.0.0.1 tidak terpengaruh.
+                    "-d", "mysqli.default_socket=$mariaDbSocket",
+                    "-d", "pdo_mysql.default_socket=$mariaDbSocket",
                     "-d", "session.save_path=${tmpDir.absolutePath}",
                     "-d", "upload_tmp_dir=${tmpDir.absolutePath}",
                     "-d", "sys_temp_dir=${tmpDir.absolutePath}",
