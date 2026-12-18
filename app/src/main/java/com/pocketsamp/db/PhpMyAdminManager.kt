@@ -506,8 +506,14 @@ class PhpMyAdminManager(context: Context) {
                 val builder = ProcessBuilder(command)
                     .directory(dir)
                     .redirectErrorStream(true)
-                builder.environment()["PHP_CLI_SERVER_WORKERS"] = "4"
+                // JANGAN set PHP_CLI_SERVER_WORKERS: mode multi-worker
+                // server bawaan PHP membuat berkas lock dan gagal di
+                // Android ("Cannot create lock - Permission denied",
+                // terbukti di perangkat 2026-12-18). Satu worker cukup
+                // untuk phpMyAdmin lokal satu pengguna.
+                builder.environment().remove("PHP_CLI_SERVER_WORKERS")
                 builder.environment()["TMPDIR"] = tmpDir.absolutePath
+                builder.environment()["HOME"] = tmpDir.absolutePath
                 val process = builder.start()
                 sharedProcess = process
                 // Drain output ke berkas log manual: ProcessBuilder.Redirect
