@@ -498,6 +498,14 @@ class PhpMyAdminManager(context: Context) {
                     "-d", "memory_limit=256M",
                     "-d", "upload_max_filesize=64M",
                     "-d", "post_max_size=64M",
+                    // OPcache wajib mati di Android: lock shared-memory
+                    // (memfd) miliknya ditolak sistem, PHP gagal start
+                    // dengan "Cannot create lock - Permission denied"
+                    // (terbukti di perangkat 2026-12-18, juga dilaporkan
+                    // di Termux/FrankenPHP). Tanpa OPcache phpMyAdmin
+                    // lokal tetap cukup cepat.
+                    "-d", "opcache.enable=0",
+                    "-d", "opcache.enable_cli=0",
                     "-d", "display_errors=Off",
                     "-d", "log_errors=On",
                     "-S", "${AppConstants.PHPMYADMIN_HOST}:${AppConstants.PHPMYADMIN_PORT}",
