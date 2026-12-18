@@ -100,6 +100,9 @@
     <string name="notif_channel_db_desc">Menjaga MariaDB lokal tetap aktif untuk gamemode MySQL</string>
     <string name="notif_db_title">MariaDB Lokal Aktif</string>
     <string name="notif_db_text">127.0.0.1:%1$d • %2$s</string>
+    <string name="notif_channel_phpmyadmin">Layanan phpMyAdmin</string>
+    <string name="notif_channel_phpmyadmin_desc">Menjaga phpMyAdmin lokal tetap aktif saat browser dibuka</string>
+    <string name="notif_phpmyadmin_title">phpMyAdmin Aktif</string>
 
     <!-- Layar Konfigurasi -->
     <string name="config_no_profile">Pilih profil server di tab Server untuk mengelola server.cfg dan tuning profil.</string>

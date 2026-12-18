@@ -1,7 +1,9 @@
 package com.pocketsamp.viewmodel
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,6 +12,7 @@ import com.pocketsamp.core.AppConstants
 import com.pocketsamp.core.AppContainer
 import com.pocketsamp.data.AppPreferencesState
 import com.pocketsamp.db.PhpMyAdminDetection
+import com.pocketsamp.db.PhpMyAdminService
 import com.pocketsamp.db.PhpMyAdminState
 import com.pocketsamp.db.SqlQueryResult
 import com.pocketsamp.db.TableColumnMeta
@@ -20,10 +23,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class DatabaseDetailTab {
     TABLES,
@@ -116,16 +121,40 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _isPhpMyAdminBusy.value = true
             _uiState.update { it.copy(feedbackMessage = null) }
-            val result = phpMyAdminManager.start()
-            _isPhpMyAdminBusy.value = false
-            result.onFailure { err ->
+            // Lewat foreground service agar proses PHP tidak dibunuh
+            // saat aplikasi pindah background/browser dibuka. State dan
+            // error tetap datang dari phpMyAdminManager.state (satu
+            // proses dengan UI).
+            val intent = Intent(getApplication(), PhpMyAdminService::class.java).apply {
+                action = AppConstants.ACTION_START_PHPMYADMIN
+            }
+            val started = runCatching {
+                ContextCompat.startForegroundService(getApplication(), intent)
+            }
+            started.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         feedbackMessage = err.message ?: err.javaClass.simpleName,
                         feedbackIsError = true
                     )
                 }
+            }.onSuccess {
+                // Tunggu hasil akhir start (ekstraksi pertama bisa lama).
+                val terminal = withTimeoutOrNull(PHPMYADMIN_START_WAIT_MS) {
+                    phpMyAdminManager.state.first {
+                        it is PhpMyAdminState.Running || it is PhpMyAdminState.Error
+                    }
+                }
+                if (terminal is PhpMyAdminState.Error) {
+                    _uiState.update {
+                        it.copy(
+                            feedbackMessage = terminal.detail,
+                            feedbackIsError = true
+                        )
+                    }
+                }
             }
+            _isPhpMyAdminBusy.value = false
             refreshPhpMyAdminDetection()
         }
     }
@@ -134,7 +163,19 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
         if (_isPhpMyAdminBusy.value) return
         viewModelScope.launch {
             _isPhpMyAdminBusy.value = true
-            phpMyAdminManager.stop()
+            val intent = Intent(getApplication(), PhpMyAdminService::class.java).apply {
+                action = AppConstants.ACTION_STOP_PHPMYADMIN
+            }
+            val sent = runCatching { getApplication<Application>().startService(intent) }
+            if (sent.isFailure) {
+                // Service tidak terjangkau: hentikan proses PHP langsung
+                // agar tombol Nonaktifkan tidak pernah macet.
+                phpMyAdminManager.stop()
+            } else {
+                withTimeoutOrNull(PHPMYADMIN_STOP_WAIT_MS) {
+                    phpMyAdminManager.state.first { it is PhpMyAdminState.Stopped }
+                }
+            }
             _isPhpMyAdminBusy.value = false
             refreshPhpMyAdminDetection()
         }
@@ -540,5 +581,11 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
                 )
             }
         }
+    }
+
+    companion object {
+        // Ekstraksi pertama phpMyAdmin + start PHP bisa belasan detik.
+        private const val PHPMYADMIN_START_WAIT_MS = 60_000L
+        private const val PHPMYADMIN_STOP_WAIT_MS = 10_000L
     }
 }

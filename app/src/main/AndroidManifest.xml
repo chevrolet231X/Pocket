@@ -51,6 +51,17 @@
                 android:value="local_samp_game_server_process" />
         </service>
 
+        <!-- Tanpa android:process: PhpMyAdminManager menyimpan proses/state
+             bersama di companion object dan UI membacanya langsung. -->
+        <service
+            android:name=".db.PhpMyAdminService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="local_phpmyadmin_web_server_process" />
+        </service>
+
         <service
             android:name=".db.MariaDbService"
             android:exported="false"

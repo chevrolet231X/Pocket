@@ -103,8 +103,10 @@ object AppConstants {
 
     const val CHANNEL_SERVER_ID = "pocketsamp_server_channel"
     const val CHANNEL_DB_ID = "pocketsamp_db_channel"
+    const val CHANNEL_PHPMYADMIN_ID = "pocketsamp_phpmyadmin_channel"
     const val NOTIF_SERVER_ID = 1001
     const val NOTIF_DB_ID = 1002
+    const val NOTIF_PHPMYADMIN_ID = 1003
 
     const val ACTION_START_SERVER = "com.pocketsamp.action.START_SERVER"
     const val ACTION_STOP_SERVER = "com.pocketsamp.action.STOP_SERVER"
@@ -112,6 +114,8 @@ object AppConstants {
     const val ACTION_CLEAR_LOGS = "com.pocketsamp.action.CLEAR_LOGS"
     const val ACTION_START_DB = "com.pocketsamp.action.START_DB"
     const val ACTION_STOP_DB = "com.pocketsamp.action.STOP_DB"
+    const val ACTION_START_PHPMYADMIN = "com.pocketsamp.action.START_PHPMYADMIN"
+    const val ACTION_STOP_PHPMYADMIN = "com.pocketsamp.action.STOP_PHPMYADMIN"
 
     const val EXTRA_PROFILE_ID = "extra_profile_id"
     const val EXTRA_PROFILE_NAME = "extra_profile_name"
