@@ -629,6 +629,24 @@ class PhpMyAdminManager(context: Context) {
                     AppConstants.MARIADB_SOCKET_FILE
                 ).absolutePath
 
+                // Handler SIGSYS: Android seccomp menjawab syscall
+                // terlarang dengan SIGSYS (exit code 159), bukan
+                // ENOSYS. Terbukti di perangkat 2026-12-18: proses
+                // PHP mati seketika pada request pertama ke
+                // phpMyAdmin pengguna. Binary PHP statis (musl)
+                // memuat syscall yang diblokir filter aplikasi
+                // Android, mis. faccessat2 (439, jalur eaccess) dan
+                // io_uring (425-427, Swoole). Filter Android memakai
+                // SECCOMP_RET_TRAP, jadi SIGSYS bisa ditangkap:
+                // handler pcntl mencatat backtrace PHP pemicunya ke
+                // log dan membiarkan proses lanjut (syscall yang
+                // ditolak tidak dijalankan; pemanggil menerima
+                // kegagalan, bukan kematian proses). Tanpa handler
+                // ini satu syscall terlarang membunuh server.
+                val prependFile = File(runtimeBase, "pocketsamp-prepend.php")
+                runtimeBase.mkdirs()
+                prependFile.writeText(SIGSYS_HANDLER_PHP)
+
                 val command = listOf(
                     phpBinary.absolutePath,
                     // config.inc.php pengguna umumnya host='localhost',
@@ -656,6 +674,7 @@ class PhpMyAdminManager(context: Context) {
                     "-d", "opcache.enable_cli=0",
                     "-d", "display_errors=Off",
                     "-d", "log_errors=On",
+                    "-d", "auto_prepend_file=${prependFile.absolutePath}",
                     "-S", "${AppConstants.PHPMYADMIN_HOST}:${AppConstants.PHPMYADMIN_PORT}",
                     "-t", dir.absolutePath
                 )
@@ -1008,6 +1027,33 @@ class PhpMyAdminManager(context: Context) {
 
     companion object {
         private const val TAG = "PhpMyAdminManager"
+
+        /**
+         * Isi auto_prepend_file: pasang handler SIGSYS (31) agar
+         * syscall yang diblokir seccomp Android tidak membunuh
+         * proses PHP. Handler mencatat backtrace pemicu (maksimal
+         * 5 kali per request) ke log server lewat error_log, lalu
+         * eksekusi lanjut; pemanggil syscall menerima kegagalan.
+         * Tidak mengeluarkan output apa pun ke respons.
+         */
+        private const val SIGSYS_HANDLER_PHP = """<?php
+if (function_exists('pcntl_signal') && function_exists('pcntl_async_signals')) {
+    pcntl_async_signals(true);
+    ${'$'}GLOBALS['__pocketsamp_sigsys_count'] = 0;
+    pcntl_signal(31, function (${'$'}signo, ${'$'}siginfo = null) {
+        ${'$'}n = ++${'$'}GLOBALS['__pocketsamp_sigsys_count'];
+        if (${'$'}n <= 5) {
+            ${'$'}frames = [];
+            foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 12) as ${'$'}f) {
+                ${'$'}frames[] = (${'$'}f['file'] ?? '?') . ':' . (${'$'}f['line'] ?? '?')
+                    . ' ' . (${'$'}f['function'] ?? '');
+            }
+            error_log('[PocketSamp] SIGSYS syscall diblokir seccomp Android ke-'
+                . ${'$'}n . ' saat: ' . implode(' <- ', ${'$'}frames));
+        }
+    });
+}
+"""
         private val sharedMutex = Mutex()
         private val sharedState =
             MutableStateFlow<PhpMyAdminState>(PhpMyAdminState.Stopped)
@@ -1035,6 +1081,7 @@ class PhpMyAdminManager(context: Context) {
             143 -> "SIGTERM, dihentikan sistem"
             139 -> "SIGSEGV, crash native PHP"
             134 -> "SIGABRT, crash/abort PHP"
+            159 -> "SIGSYS, syscall diblokir seccomp Android"
             else -> "exit tidak normal"
         }
 
