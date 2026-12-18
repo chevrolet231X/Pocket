@@ -267,7 +267,7 @@ fun PocketSampApp(
                             phpMyAdminDetection = phpMyAdminDetection,
                             isPhpMyAdminBusy = isPhpMyAdminBusy,
                             onStartPhpMyAdmin = databaseViewModel::startPhpMyAdmin,
-                            onStopPhpMyAdmin = databaseViewModel::stopPhpMyAdmin
+                            onStopPhpMyAdmin = databaseViewModel::stopPhpMyAdmin,
                             onRefreshPhpMyAdminDetection =
                                 databaseViewModel::refreshPhpMyAdminDetection,
                         )
