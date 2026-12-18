@@ -131,6 +131,30 @@ int main(int argc, char **argv) {
             struct iovec iov = {&regs, sizeof(regs)};
             if (ptrace(PTRACE_GETREGSET, pid, (void *)NT_PRSTATUS, &iov) == 0) {
                 unsigned long long nr = regs.regs[8];
+                if (nr == 202) {
+                    /* accept(): musl memanggil syscall accept langsung,
+                     * tetapi allowlist seccomp Android hanya memuat
+                     * accept4 (yang dipakai bionic). Menjawab ENOSYS
+                     * membuat server PHP berputar selamanya di
+                     * "Failed to accept a client (Function not
+                     * implemented)" tanpa pernah menerima koneksi
+                     * (terbukti di perangkat 2026-12-18). Tulis ulang
+                     * jadi accept4 flags=0 dan biarkan svc yang sama
+                     * dieksekusi ulang oleh kernel. */
+                    regs.regs[8] = 242; /* accept4 */
+                    regs.regs[3] = 0;   /* flags */
+                    ptrace(PTRACE_SETREGSET, pid, (void *)NT_PRSTATUS,
+                           &iov);
+                    if (sigsys_count <= 20) {
+                        fprintf(stderr,
+                                "[PocketSamp] syscall accept ditulis "
+                                "ulang jadi accept4 (ke-%ld)\n",
+                                sigsys_count);
+                        fflush(stderr);
+                    }
+                    ptrace(PTRACE_CONT, pid, NULL, NULL);
+                    continue;
+                }
                 errno = 0;
                 long insn = ptrace(PTRACE_PEEKTEXT, pid,
                                    (void *)regs.pc, NULL);

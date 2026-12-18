@@ -97,7 +97,11 @@ tidak ditemukan/tanpa izin = WARN, tidak mengunci runtime inti).
    Handler SIGSYS dari PHP tidak bisa dipakai (pcntl hanya aktif di
    SAPI CLI, bukan cli-server), jadi supervisor menangkap SIGSYS
    lewat ptrace, menjawab syscall itu `-ENOSYS`, dan melanjutkan
-   PHP; fallback musl/liburing bekerja normal. Syscall yang
+   PHP; fallback musl/liburing bekerja normal. Pengecualian:
+   `accept` (musl memanggilnya langsung, allowlist Android hanya
+   memuat `accept4`) ditulis ulang supervisor jadi `accept4`
+   flags 0 — menjawab ENOSYS membuat server berputar di "Failed
+   to accept a client" tanpa menerima koneksi. Syscall yang
    ditolak dicatat ke log server. Exit code supervisor sama dengan
    exit code PHP.
 4. **Watchdog**: selama aktif, `PhpMyAdminService` (foreground service)
