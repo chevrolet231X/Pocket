@@ -75,7 +75,10 @@ val downloadPhpMyAdminRuntime = tasks.register("downloadPhpMyAdminRuntime") {
   }
 }
 
-tasks.named("preBuild") { dependsOn(downloadPhpMyAdminRuntime) }
+// preBuild dibuat AGP belakangan; configureEach aman dievaluasi sekarang.
+tasks.configureEach {
+  if (name == "preBuild") dependsOn(downloadPhpMyAdminRuntime)
+}
 
 plugins {
   alias(libs.plugins.android.application)
