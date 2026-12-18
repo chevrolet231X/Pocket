@@ -61,11 +61,17 @@ data class RuntimePaths(
  *    terdeteksi dan diperbaiki, tidak macet gagal selamanya.
  * 5. Penghapusan pohon tidak mengikuti symlink, jadi symlink di dalam
  *    sysroot tidak bisa menghapus berkas di luar folder runtime.
- * 6. Status Ready hanya setelah checker pasca-ekstraksi lolos penuh.
+ * 6. Status Ready hanya setelah grup native+sysroot+MariaDB lolos
+ *    checker; kegagalan perangkat/aset tidak mengunci instalasi sehat.
  */
 class RuntimeInstaller(private val context: Context) {
 
-    private val mutex = Mutex()
+    // Mutex WAJIB bersama antar-instance: AppContainer, MariaDbClient,
+    // MariaDbService, dan SampServerService masing-masing membuat
+    // RuntimeInstaller sendiri. Mutex per-instance tidak mencegah dua
+    // ensureInstalled() berjalan bersamaan dan saling menghapus folder
+    // staging yang sama saat ekstraksi pertama masih berlangsung.
+    private val mutex get() = sharedMutex
     private val checker = RuntimeChecker(context)
     private val _state = MutableStateFlow<RuntimeInstallState>(RuntimeInstallState.Checking)
     val state: StateFlow<RuntimeInstallState> = _state.asStateFlow()
@@ -89,7 +95,18 @@ class RuntimeInstaller(private val context: Context) {
         )
     }
 
-    fun isRuntimeVerified(): Boolean = checker.check(getPaths()).isReady
+    fun isRuntimeVerified(): Boolean = installedReady(checker.check(getPaths()))
+
+    /**
+     * Yang menentukan runtime siap dipakai adalah binary native + sysroot
+     * + aset MariaDB yang sudah terpasang. Kegagalan grup perangkat/aset
+     * (ruang kosong di bawah ambang, aset APK bermasalah) hanya menghalangi
+     * ekstraksi ulang, bukan pemakaian instalasi yang sehat.
+     */
+    private fun installedReady(report: RuntimeCheckReport): Boolean =
+        report.groupReady(RuntimeCheckReport.GROUP_NATIVE) &&
+            report.groupReady(RuntimeCheckReport.GROUP_SYSROOT) &&
+            report.groupReady(RuntimeCheckReport.GROUP_MARIADB)
 
     /** Jalankan checker saja, tanpa mengubah apa pun. Untuk tombol di UI. */
     suspend fun runChecker(): RuntimeCheckReport = withContext(Dispatchers.IO) {
@@ -110,6 +127,21 @@ class RuntimeInstaller(private val context: Context) {
                     _checkReport.value = report
 
                     if (!forceReinstall && report.isReady) {
+                        _state.value = RuntimeInstallState.Ready(report)
+                        return@withLock Result.success(paths)
+                    }
+
+                    // Runtime yang sudah terpasang lengkap tetap boleh
+                    // dipakai walau checker perangkat/aset gagal (mis.
+                    // ruang kosong turun di bawah ambang setelah instalasi,
+                    // atau aset APK rusak): kegagalan itu hanya menghalangi
+                    // ekstraksi ulang, bukan pemakaian instalasi yang sehat.
+                    if (!forceReinstall && installedReady(report)) {
+                        Log.w(
+                            TAG,
+                            "Runtime terpasang sehat, checker lain gagal: " +
+                                report.failureSummary()
+                        )
                         _state.value = RuntimeInstallState.Ready(report)
                         return@withLock Result.success(paths)
                     }
@@ -168,7 +200,11 @@ class RuntimeInstaller(private val context: Context) {
                     report = checker.check(paths)
                     _checkReport.value = report
                     report.toLogLines().forEach { Log.i(TAG, it) }
-                    if (!report.isReady) {
+                    // Sama seperti di atas: yang menentukan siap adalah
+                    // native+sysroot+MariaDB. Ruang kosong yang turun di
+                    // bawah ambang selama ekstraksi tidak membatalkan
+                    // instalasi yang baru saja terbukti lengkap.
+                    if (!installedReady(report)) {
                         throw IllegalStateException(
                             "Ekstraksi selesai tapi checker masih gagal " +
                                 "(${report.summary()}):\n${report.failureSummary()}"
@@ -448,5 +484,6 @@ class RuntimeInstaller(private val context: Context) {
 
     companion object {
         private const val TAG = "RuntimeInstaller"
+        private val sharedMutex = Mutex()
     }
 }
