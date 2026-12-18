@@ -8,6 +8,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Proses native lama (PHP/MariaDB/QEMU) tidak boleh ikut tidur
+         saat layar mati: partial wake lock selama service aktif. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Agar pengguna bisa mengecualikan aplikasi dari optimasi
+         baterai; tanpa ini OEM (mis. Xiaomi/HyperOS) bisa membunuh
+         proses PHP/server di background. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />

@@ -25,6 +25,7 @@ import com.pocketsamp.R
 import com.pocketsamp.config.ServerCfgRepository
 import com.pocketsamp.core.AppConstants
 import com.pocketsamp.core.ProcessUtils
+import com.pocketsamp.core.ServiceWakeLock
 import com.pocketsamp.runtime.RuntimeInstaller
 import com.pocketsamp.runtime.RuntimePaths
 import kotlinx.coroutines.CoroutineScope
@@ -66,6 +67,12 @@ class SampServerService : Service() {
     @Volatile
     private var activeRconPassword: String = ""
 
+    // QEMU + server SA-MP berjalan lama: CPU tidak boleh tidur saat
+    // layar mati, sama seperti phpMyAdmin/MariaDB.
+    private val wakeLock by lazy {
+        ServiceWakeLock(applicationContext, "samp-server")
+    }
+
     private val stopRequested = AtomicBoolean(false)
     private var monitorJobs: List<Job> = emptyList()
     private var startEpochMs: Long = 0L
@@ -102,6 +109,7 @@ class SampServerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             AppConstants.ACTION_START_SERVER -> {
+                wakeLock.acquire()
                 val profileName = intent.getStringExtra(AppConstants.EXTRA_PROFILE_NAME).orEmpty()
                 val folderPath = intent.getStringExtra(AppConstants.EXTRA_FOLDER_PATH).orEmpty()
                 val executable = intent.getStringExtra(AppConstants.EXTRA_EXECUTABLE)
@@ -792,11 +800,13 @@ class SampServerService : Service() {
     }
 
     private fun stopSelfCleanly() {
+        wakeLock.release()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
+        wakeLock.release()
         monitorJobs.forEach { it.cancel() }
         activeProcess?.let { proc ->
             if (proc.isAlive) proc.destroyForcibly()

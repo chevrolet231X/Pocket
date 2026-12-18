@@ -15,6 +15,7 @@ import androidx.core.app.ServiceCompat
 import com.pocketsamp.MainActivity
 import com.pocketsamp.R
 import com.pocketsamp.core.AppConstants
+import com.pocketsamp.core.ServiceWakeLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,6 +44,9 @@ class PhpMyAdminService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val manager by lazy { PhpMyAdminManager(applicationContext) }
+    private val wakeLock by lazy {
+        ServiceWakeLock(applicationContext, "phpmyadmin")
+    }
     private var watchdogJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -55,6 +59,23 @@ class PhpMyAdminService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             AppConstants.ACTION_START_PHPMYADMIN -> {
+                // Watchdog sudah menjaga (mis. pengguna menekan Aktifkan
+                // lagi saat restart backoff): jangan start ganda.
+                if (watchdogJob?.isActive == true) {
+                    // Tetap panggil startForeground: pemanggil memakai
+                    // startForegroundService yang mewajibkannya.
+                    wakeLock.acquire()
+                    startForegroundWithStatus(
+                        getString(
+                            R.string.phpmyadmin_status_running,
+                            AppConstants.PHPMYADMIN_URL
+                        )
+                    )
+                    return START_NOT_STICKY
+                }
+                // CPU tidak boleh tidur selama phpMyAdmin aktif, kalau
+                // tidak proses PHP membeku/mati sendiri di background.
+                wakeLock.acquire()
                 startForegroundWithStatus(
                     getString(R.string.phpmyadmin_status_starting)
                 )
@@ -102,27 +123,27 @@ class PhpMyAdminService : Service() {
     /**
      * Pantau proses PHP selama service aktif. Proses mati (atau HTTP
      * tidak menjawab berulang kali padahal proses hidup) -> restart
-     * otomatis dengan backoff; restart habis -> state Error berisi
-     * ekor log dan service berhenti. Keputusan restart/backoff murni
-     * di PhpMyAdminWatchdog.
+     * otomatis dengan backoff sampai cap, TANPA menyerah selama
+     * service aktif (web terbukti mati sendiri di perangkat; berhenti
+     * restart = mati permanen). Tiap kematian memperbarui state
+     * Error + ekor log agar penyebabnya kelihatan. Keputusan
+     * restart/backoff murni di PhpMyAdminWatchdog.
      */
     private fun startWatchdog() {
         watchdogJob?.cancel()
         watchdogJob = serviceScope.launch {
             var consecutiveRestarts = 0
+            var totalRestarts = 0
             var healthySinceMs = System.currentTimeMillis()
             var probeFailures = 0
             while (isActive) {
                 delay(AppConstants.PHPMYADMIN_WATCHDOG_INTERVAL_MS)
                 if (!isActive) break
-                // Pengguna menonaktifkan (Stopped) atau error final:
-                // watchdog selesai, jangan hidupkan ulang. State
-                // Starting di sini hanya muncul setelah restart yang
-                // gagal, dan dinilai sebagai kematian berikutnya.
-                val currentState = manager.state.value
-                if (currentState is PhpMyAdminState.Stopped ||
-                    currentState is PhpMyAdminState.Error
-                ) {
+                // Pengguna menonaktifkan (Stopped): watchdog selesai,
+                // jangan hidupkan ulang. State Error di sini adalah
+                // kematian terakhir yang sedang di-restart (watchdog
+                // tidak menyerah), bukan error final.
+                if (manager.state.value is PhpMyAdminState.Stopped) {
                     break
                 }
 
@@ -145,87 +166,62 @@ class PhpMyAdminService : Service() {
                 probeFailures = 0
                 val healthyDurationMs =
                     System.currentTimeMillis() - healthySinceMs
-                when (val decision = PhpMyAdminWatchdog.decide(
+                val decision = PhpMyAdminWatchdog.decide(
                     consecutiveRestarts = consecutiveRestarts,
                     healthyDurationMs = healthyDurationMs
-                )) {
-                    is PhpMyAdminWatchdog.Decision.GiveUp -> {
-                        manager.markProcessDied(
-                            getString(
-                                R.string.phpmyadmin_watchdog_gave_up,
-                                AppConstants.PHPMYADMIN_WATCHDOG_MAX_RESTARTS
-                            ),
-                            restarting = false
+                )
+                consecutiveRestarts = decision.attempt
+                totalRestarts++
+                manager.markProcessDied(
+                    if (alive) {
+                        "Server PHP tidak menjawab HTTP, " +
+                            "restart ke-$totalRestarts"
+                    } else {
+                        "Proses PHP mati, restart ke-$totalRestarts"
+                    },
+                    restarting = true
+                )
+                startForegroundWithStatus(
+                    getString(
+                        R.string.phpmyadmin_watchdog_restarting,
+                        totalRestarts
+                    )
+                )
+                delay(decision.delayMs)
+                if (!isActive) break
+                // Bila pengguna menekan Nonaktifkan saat jeda
+                // backoff, state Stopped: batalkan restart.
+                if (manager.state.value is PhpMyAdminState.Stopped) {
+                    break
+                }
+                val result = manager.start()
+                if (result.isSuccess) {
+                    healthySinceMs = System.currentTimeMillis()
+                    startForegroundWithStatus(
+                        getString(
+                            R.string.phpmyadmin_status_running,
+                            AppConstants.PHPMYADMIN_URL
                         )
-                        stopSelfCleanly()
-                        break
-                    }
-                    is PhpMyAdminWatchdog.Decision.Restart -> {
-                        consecutiveRestarts = decision.attempt
-                        manager.markProcessDied(
-                            if (alive) {
-                                "Server PHP tidak menjawab HTTP, " +
-                                    "restart ke-${decision.attempt}"
-                            } else {
-                                "Proses PHP mati, restart ke-${decision.attempt}"
-                            },
-                            restarting = true
-                        )
-                        startForegroundWithStatus(
-                            getString(
-                                R.string.phpmyadmin_watchdog_restarting,
-                                decision.attempt,
-                                AppConstants.PHPMYADMIN_WATCHDOG_MAX_RESTARTS
-                            )
-                        )
-                        delay(decision.delayMs)
-                        if (!isActive) break
-                        // Bila pengguna menekan Nonaktifkan saat jeda
-                        // backoff, state bukan Starting lagi: batalkan.
-                        if (manager.state.value !is PhpMyAdminState.Starting) {
-                            break
-                        }
-                        val result = manager.start()
-                        if (result.isSuccess) {
-                            healthySinceMs = System.currentTimeMillis()
-                            startForegroundWithStatus(
-                                getString(
-                                    R.string.phpmyadmin_status_running,
-                                    AppConstants.PHPMYADMIN_URL
-                                )
-                            )
-                        } else {
-                            // Start ulang gagal: perlakukan seperti
-                            // kematian berikutnya pada putaran watchdog
-                            // berikutnya (state Error dari manager
-                            // diubah kembali agar loop lanjut menilai).
-                            Log.e(
-                                TAG,
-                                "Restart phpMyAdmin ke-${decision.attempt} gagal",
-                                result.exceptionOrNull()
-                            )
-                            if (consecutiveRestarts >=
-                                AppConstants.PHPMYADMIN_WATCHDOG_MAX_RESTARTS
-                            ) {
-                                stopSelfCleanly()
-                                break
-                            }
-                            manager.markProcessDied(
-                                "Restart ke-${decision.attempt} gagal, " +
-                                    "mencoba lagi",
-                                restarting = true
-                            )
-                            // Lewati pemeriksaan kesehatan putaran ini:
-                            // langsung nilai kematian berikutnya.
-                            healthySinceMs = System.currentTimeMillis()
-                        }
-                    }
+                    )
+                } else {
+                    // Start ulang gagal: bukan alasan menyerah. State
+                    // Error + ekor log dari manager tetap tampil, dan
+                    // putaran watchdog berikutnya menilai kematian ini
+                    // dengan backoff yang lebih panjang.
+                    Log.e(
+                        TAG,
+                        "Restart phpMyAdmin ke-$totalRestarts gagal, " +
+                            "watchdog mencoba lagi",
+                        result.exceptionOrNull()
+                    )
+                    healthySinceMs = System.currentTimeMillis()
                 }
             }
         }
     }
 
     override fun onDestroy() {
+        wakeLock.release()
         watchdogJob?.cancel()
         watchdogJob = null
         // Pastikan proses PHP ikut berhenti saat service dimatikan
@@ -303,6 +299,7 @@ class PhpMyAdminService : Service() {
     }
 
     private fun stopSelfCleanly() {
+        wakeLock.release()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

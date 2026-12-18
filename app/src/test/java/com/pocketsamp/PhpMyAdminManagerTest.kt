@@ -68,7 +68,7 @@ class PhpMyAdminManagerTest {
     }
 
     @Test
-    fun watchdogRestartsWithBackoffThenGivesUp() {
+    fun watchdogRestartsWithBackoffAndNeverGivesUp() {
         val first = PhpMyAdminWatchdog.decide(
             consecutiveRestarts = 0, healthyDurationMs = 5_000L
         )
@@ -83,14 +83,28 @@ class PhpMyAdminManagerTest {
             PhpMyAdminWatchdog.Decision.Restart(delayMs = 4_000L, attempt = 3),
             third
         )
-        // Restart berturut-turut habis: menyerah.
+        // Backoff mentok di cap, bukan menyerah.
+        val capped = PhpMyAdminWatchdog.decide(
+            consecutiveRestarts = 10, healthyDurationMs = 5_000L
+        )
         assertEquals(
-            PhpMyAdminWatchdog.Decision.GiveUp,
-            PhpMyAdminWatchdog.decide(
-                consecutiveRestarts =
-                    AppConstants.PHPMYADMIN_WATCHDOG_MAX_RESTARTS,
-                healthyDurationMs = 5_000L
-            )
+            PhpMyAdminWatchdog.Decision.Restart(
+                delayMs = AppConstants.PHPMYADMIN_WATCHDOG_MAX_DELAY_MS,
+                attempt = 11
+            ),
+            capped
+        )
+        // Restart sangat banyak pun tetap restart dengan delay cap
+        // (shift tidak overflow).
+        val many = PhpMyAdminWatchdog.decide(
+            consecutiveRestarts = 1_000, healthyDurationMs = 5_000L
+        )
+        assertEquals(
+            PhpMyAdminWatchdog.Decision.Restart(
+                delayMs = AppConstants.PHPMYADMIN_WATCHDOG_MAX_DELAY_MS,
+                attempt = 1_001
+            ),
+            many
         )
     }
 
@@ -98,14 +112,29 @@ class PhpMyAdminManagerTest {
     fun watchdogResetsAfterLongHealthyPeriod() {
         // Mati setelah lama sehat bukan crash-loop: hitungan reset.
         val decision = PhpMyAdminWatchdog.decide(
-            consecutiveRestarts =
-                AppConstants.PHPMYADMIN_WATCHDOG_MAX_RESTARTS,
+            consecutiveRestarts = 10,
             healthyDurationMs =
                 AppConstants.PHPMYADMIN_WATCHDOG_RESET_HEALTHY_MS
         )
         assertEquals(
             PhpMyAdminWatchdog.Decision.Restart(delayMs = 1_000L, attempt = 1),
             decision
+        )
+    }
+
+    @Test
+    fun exitCodeDescriptionDistinguishesKillFromCrash() {
+        assertTrue(
+            PhpMyAdminManager.describeExitCode(137).contains("SIGKILL")
+        )
+        assertTrue(
+            PhpMyAdminManager.describeExitCode(143).contains("SIGTERM")
+        )
+        assertTrue(
+            PhpMyAdminManager.describeExitCode(139).contains("SIGSEGV")
+        )
+        assertTrue(
+            PhpMyAdminManager.describeExitCode(0).contains("normal")
         )
     }
 

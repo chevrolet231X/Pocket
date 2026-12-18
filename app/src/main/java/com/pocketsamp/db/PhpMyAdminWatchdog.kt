@@ -11,9 +11,6 @@ object PhpMyAdminWatchdog {
     sealed interface Decision {
         /** Restart proses PHP setelah jeda [delayMs]. */
         data class Restart(val delayMs: Long, val attempt: Int) : Decision
-
-        /** Restart berturut-turut habis; berhenti dan laporkan error. */
-        data object GiveUp : Decision
     }
 
     /**
@@ -22,6 +19,14 @@ object PhpMyAdminWatchdog {
      * sehat terus-menerus sebelum mati kali ini; bila melewati ambang
      * reset, hitungan restart dianggap mulai dari nol lagi (kematian
      * sesekali setelah lama sehat bukan crash-loop).
+     *
+     * Watchdog TIDAK PERNAH menyerah selama service aktif: web terbukti
+     * bisa mati sendiri di perangkat (dibunuh penghemat baterai OEM),
+     * dan berhenti restart hanya membuat phpMyAdmin mati permanen
+     * sampai pengguna mengaktifkan ulang manual. Backoff naik
+     * 1/2/4/8/16 detik lalu mentok di cap
+     * [AppConstants.PHPMYADMIN_WATCHDOG_MAX_DELAY_MS]; pengguna tetap
+     * bisa menonaktifkan kapan pun dari UI/notifikasi.
      */
     fun decide(consecutiveRestarts: Int, healthyDurationMs: Long): Decision {
         val effectiveRestarts =
@@ -30,12 +35,12 @@ object PhpMyAdminWatchdog {
             } else {
                 consecutiveRestarts
             }
-        if (effectiveRestarts >= AppConstants.PHPMYADMIN_WATCHDOG_MAX_RESTARTS) {
-            return Decision.GiveUp
-        }
         val attempt = effectiveRestarts + 1
-        // Backoff naik: 1s, 2s, 4s, 8s, 16s (dibatasi maks restart).
-        val delayMs = AppConstants.PHPMYADMIN_WATCHDOG_BASE_DELAY_MS shl (attempt - 1)
+        // Eksponen dibatasi agar shift tidak overflow pada attempt
+        // besar (restart tanpa batas), hasil akhir dibatasi cap.
+        val exponent = (attempt - 1).coerceAtMost(MAX_BACKOFF_EXPONENT)
+        val delayMs = (AppConstants.PHPMYADMIN_WATCHDOG_BASE_DELAY_MS shl exponent)
+            .coerceAtMost(AppConstants.PHPMYADMIN_WATCHDOG_MAX_DELAY_MS)
         return Decision.Restart(delayMs = delayMs, attempt = attempt)
     }
 
@@ -60,4 +65,5 @@ object PhpMyAdminWatchdog {
     }
 
     private const val MAX_LINE_CHARS = 300
+    private const val MAX_BACKOFF_EXPONENT = 5
 }

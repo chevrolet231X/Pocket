@@ -70,8 +70,15 @@ object AppConstants {
     // proses di-restart otomatis dengan backoff. Sehat terus-menerus
     // melewati ambang reset mengembalikan hitungan restart ke nol.
     const val PHPMYADMIN_WATCHDOG_INTERVAL_MS = 3000L
-    const val PHPMYADMIN_WATCHDOG_MAX_RESTARTS = 5
+    // Watchdog TIDAK menyerah selama service aktif (web terbukti bisa
+    // mati sendiri di perangkat): restart terus dengan backoff naik
+    // sampai cap ini, bukan berhenti setelah sekian kali.
     const val PHPMYADMIN_WATCHDOG_BASE_DELAY_MS = 1000L
+    const val PHPMYADMIN_WATCHDOG_MAX_DELAY_MS = 30000L
+    // Timeout pengaman partial wake lock service (phpMyAdmin/MariaDB/
+    // server SA-MP); dilepas eksplisit saat stop, timeout hanya jaring
+    // pengaman bila release terlewat.
+    const val SERVICE_WAKE_LOCK_TIMEOUT_MS = 12L * 60L * 60L * 1000L
     const val PHPMYADMIN_WATCHDOG_RESET_HEALTHY_MS = 60000L
     // Probe HTTP yang gagal padahal proses hidup (mis. worker tunggal
     // sedang sibuk melayani browser) baru dianggap mati setelah

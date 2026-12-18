@@ -29,6 +29,11 @@ import java.net.URL
 import java.net.Socket
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Collections
+import java.util.Date
+import java.util.IdentityHashMap
+import java.util.Locale
 
 enum class PhpMyAdminStatus {
     /** ABI perangkat tidak didukung / binary PHP tidak ada. */
@@ -548,6 +553,7 @@ class PhpMyAdminManager(context: Context) {
                 // terbuka bisa membuat proses menggantung.
                 runCatching { process.outputStream.close() }
                 startLogDrain(process, logFile)
+                startExitWatcher(process)
 
                 // Kesiapan dibuktikan health-check HTTP nyata (GET /),
                 // bukan probe Socket connect-lalu-tutup: probe kosong
@@ -619,6 +625,10 @@ class PhpMyAdminManager(context: Context) {
             val process = sharedProcess
             sharedProcess = null
             if (process != null && process.isAlive) {
+                // Kematian karena stop pengguna bukan crash: tandai
+                // agar exit watcher tidak mencatatnya sebagai mati
+                // sendiri dan watchdog tidak menghidupkan ulang.
+                expectedStopProcesses.add(process)
                 process.destroy()
                 val deadline =
                     System.currentTimeMillis() + AppConstants.STOP_GRACE_TIMEOUT_MS
@@ -665,8 +675,11 @@ class PhpMyAdminManager(context: Context) {
 
     /**
      * Tandai proses mati terdeteksi watchdog: state tidak boleh basi
-     * menampilkan Running. [restarting] true -> Starting (watchdog
-     * akan restart), false -> Error dengan ekor log.
+     * menampilkan Running. State selalu Error berisi [detail] + ekor
+     * log terbaru agar penyebab kematian kelihatan di kartu, walau
+     * watchdog akan restart ([restarting] true) — watchdog tidak
+     * menyerah selama service aktif, jadi Error di sini berarti
+     * "mati, sedang dihidupkan lagi", bukan berhenti permanen.
      */
     fun markProcessDied(detail: String, restarting: Boolean) {
         val process = sharedProcess
@@ -674,16 +687,44 @@ class PhpMyAdminManager(context: Context) {
         // Proses hidup tapi tidak menjawab HTTP harus dibunuh, kalau
         // tidak port tetap terpegang dan restart selalu gagal
         // "port dipakai proses lain". Jeda backoff watchdog memberi
-        // waktu SIGTERM bekerja sebelum start ulang.
+        // waktu SIGTERM bekerja sebelum start ulang. Pembunuhan ini
+        // disengaja watchdog, bukan crash baru.
         if (process != null && process.isAlive) {
+            expectedStopProcesses.add(process)
             process.destroy()
         }
         appendDiagnostic(detail)
-        sharedState.value = if (restarting) {
-            PhpMyAdminState.Starting
-        } else {
-            PhpMyAdminState.Error(detail, logTail = logTail())
-        }
+        sharedState.value = PhpMyAdminState.Error(
+            if (restarting) "$detail — watchdog memulai ulang" else detail,
+            logTail = logTail()
+        )
+    }
+
+    /**
+     * Pantau exit code proses PHP. Kematian tak terduga dicatat ke log
+     * server (exit code + arti sinyal + lama hidup + waktu) agar bisa
+     * dibedakan: dibunuh sistem/OEM (137 SIGKILL, 143 SIGTERM) vs
+     * crash PHP sendiri. Kematian karena stop pengguna/watchdog
+     * (terdaftar di [expectedStopProcesses]) tidak dicatat sebagai
+     * crash.
+     */
+    private fun startExitWatcher(process: Process) {
+        val startedAtMs = System.currentTimeMillis()
+        Thread {
+            val exitCode = runCatching { process.waitFor() }.getOrNull()
+            val expected = expectedStopProcesses.remove(process)
+            if (exitCode != null && !expected) {
+                val livedSec =
+                    (System.currentTimeMillis() - startedAtMs) / 1_000L
+                val time = SimpleDateFormat("HH:mm:ss", Locale.US)
+                    .format(Date())
+                appendDiagnostic(
+                    "Proses PHP berakhir sendiri pukul $time: " +
+                        "exit code $exitCode (${describeExitCode(exitCode)}), " +
+                        "hidup $livedSec detik"
+                )
+            }
+        }.apply { isDaemon = true; name = "phpmyadmin-exit" }.start()
     }
 
     /** Catat baris diagnostik Pocket ke log server PHP. */
@@ -825,6 +866,25 @@ class PhpMyAdminManager(context: Context) {
         // Mengunci penulisan berkas log antara thread drain dan
         // baris diagnostik agar tidak saling menimpa.
         private val logLock = Any()
+
+        // Proses yang memang sengaja dihentikan (stop pengguna atau
+        // watchdog membunuh proses menggantung). Exit watcher
+        // mengabaikan kematian proses di set ini. Identity set:
+        // Process tidak menjamin equals/hashCode per instance.
+        private val expectedStopProcesses: MutableSet<Process> =
+            Collections.synchronizedSet(
+                Collections.newSetFromMap(IdentityHashMap())
+            )
+
+        /** Arti exit code proses PHP; murni agar bisa diuji unit. */
+        fun describeExitCode(exitCode: Int): String = when (exitCode) {
+            0 -> "berhenti normal"
+            137 -> "SIGKILL, kemungkinan dibunuh sistem/penghemat baterai"
+            143 -> "SIGTERM, dihentikan sistem"
+            139 -> "SIGSEGV, crash native PHP"
+            134 -> "SIGABRT, crash/abort PHP"
+            else -> "exit tidak normal"
+        }
 
         /** Pemetaan status deteksi; murni agar bisa diuji unit. */
         fun statusOf(

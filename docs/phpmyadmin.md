@@ -33,12 +33,29 @@ diverifikasi sebelum ekstraksi.
    instalasi, log di `filesDir/runtime/phpmyadmin-server.log` (dirotasi
    pada 512 KB). Kesiapan dibuktikan health-check HTTP `GET /` (kode
    berapa pun = server menjawab), bukan sekadar port terbuka.
-4. **Watchdog**: selama aktif, `PhpMyAdminService` memeriksa proses PHP +
-   probe HTTP tiap 3 detik. Proses mati/tidak menjawab -> restart
-   otomatis maks 5 kali berturut-turut dengan backoff 1-16 detik (reset
-   setelah sehat >60 detik); restart habis -> status error di kartu
-   beserta ekor log server PHP, service berhenti.
-5. **Buka phpMyAdmin**: membuka `http://127.0.0.1:8080` di browser.
+4. **Watchdog**: selama aktif, `PhpMyAdminService` (foreground service)
+   memeriksa proses PHP + probe HTTP tiap 3 detik. Proses mati/tidak
+   menjawab -> restart otomatis dengan backoff 1/2/4/8/16 detik mentok
+   30 detik, **tanpa menyerah** selama service aktif (reset hitungan
+   setelah sehat >60 detik); tiap kematian memperbarui status error +
+   ekor log di kartu dan jumlah restart di notifikasi. Pengguna tetap
+   bisa menonaktifkan kapan pun dari kartu/notifikasi.
+5. **Anti mati sendiri**: service phpMyAdmin, MariaDB, dan server SA-MP
+   memegang partial wake lock selama aktif (timeout pengaman 12 jam,
+   dilepas saat stop) agar CPU tidak tidur saat layar mati. Kartu
+   phpMyAdmin juga memperingatkan bila aplikasi belum dikecualikan dari
+   optimasi baterai, dengan tombol **Izinkan**
+   (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, fallback daftar
+   pengaturan baterai). Di Xiaomi/HyperOS pengecualian itu kadang belum
+   cukup: setel juga Pengaturan > Aplikasi > PocketSamp > Baterai ke
+   **"Tidak dibatasi"** bila web masih mati sendiri.
+6. **Exit code**: kematian proses PHP tak terduga dicatat ke log server
+   (exit code, lama hidup, waktu). Arti umum: `137` = SIGKILL
+   (kemungkinan dibunuh sistem/penghemat baterai OEM), `143` = SIGTERM
+   (dihentikan sistem), `139` = SIGSEGV / `134` = SIGABRT (crash PHP
+   sendiri), `0` = berhenti normal. Stop dari pengguna tidak dicatat
+   sebagai crash.
+7. **Buka phpMyAdmin**: membuka `http://127.0.0.1:8080` di browser.
    **Nonaktifkan** menghentikan proses PHP.
 
 MariaDB tidak dinyalakan otomatis oleh fitur ini; UI memperingatkan bila
@@ -67,9 +84,9 @@ MariaDB belum jalan karena login database akan gagal.
   `BLOCKING_GROUPS` dan tidak mengunci runtime inti (server/MariaDB).
 - Bila port 8080 dipakai proses lain, aktivasi ditolak dengan pesan jelas;
   aplikasi tidak mengklaim proses itu sebagai miliknya.
-- Proses PHP berjalan selama aplikasi hidup; menghentikan aplikasi dari
-  recents dapat ikut menghentikan phpMyAdmin (tidak ada foreground
-  service khusus).
+- Proses PHP dijaga foreground service + wake lock + watchdog, tetapi
+  menghentikan aplikasi paksa dari Pengaturan/recents (force stop) tetap
+  menghentikan phpMyAdmin; aktifkan ulang dari kartu Database.
 
 ## Update versi
 

@@ -22,6 +22,7 @@ import com.pocketsamp.MainActivity
 import com.pocketsamp.R
 import com.pocketsamp.core.AppConstants
 import com.pocketsamp.core.ProcessUtils
+import com.pocketsamp.core.ServiceWakeLock
 import com.pocketsamp.runtime.RuntimeInstaller
 import com.pocketsamp.runtime.RuntimePaths
 import com.pocketsamp.server.DbRuntimeSnapshot
@@ -55,6 +56,12 @@ class MariaDbService : Service() {
     @Volatile
     private var activeProcess: Process? = null
 
+    // MariaDB native berjalan lama: CPU tidak boleh tidur saat layar
+    // mati, sama seperti phpMyAdmin/server (mati sendiri di background).
+    private val wakeLock by lazy {
+        ServiceWakeLock(applicationContext, "mariadb")
+    }
+
     private val stopRequested = AtomicBoolean(false)
     private var monitorJobs: List<Job> = emptyList()
     private var startEpochMs: Long = 0L
@@ -87,6 +94,7 @@ class MariaDbService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             AppConstants.ACTION_START_DB -> {
+                wakeLock.acquire()
                 val bufferPoolMb = intent.getIntExtra(
                     AppConstants.EXTRA_BUFFER_POOL_MB,
                     AppConstants.DEFAULT_MARIADB_BUFFER_POOL_MB
@@ -529,11 +537,13 @@ class MariaDbService : Service() {
     }
 
     private fun stopSelfCleanly() {
+        wakeLock.release()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
+        wakeLock.release()
         monitorJobs.forEach { it.cancel() }
         activeProcess?.let { proc ->
             if (proc.isAlive) proc.destroyForcibly()

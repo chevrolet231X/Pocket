@@ -1,7 +1,10 @@
 package com.pocketsamp.ui.screen
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,6 +55,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -707,6 +712,16 @@ private fun PhpMyAdminCard(
 ) {
     val context = LocalContext.current
     var openError by remember { mutableStateOf<String?>(null) }
+    // Tanpa pengecualian optimasi baterai, Android/OEM (terutama
+    // Xiaomi/HyperOS) bisa mematikan proses PHP sendiri di background.
+    var batteryExempt by remember {
+        mutableStateOf(isIgnoringBatteryOptimizations(context))
+    }
+    // Cek ulang tiap layar kembali tampil, mis. setelah pengguna
+    // kembali dari dialog/pengaturan baterai.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        batteryExempt = isIgnoringBatteryOptimizations(context)
+    }
     val running = state is PhpMyAdminState.Running
     val starting = state is PhpMyAdminState.Starting || isBusy
     val statusText = when {
@@ -811,6 +826,26 @@ private fun PhpMyAdminCard(
                     )
                 }
             }
+            if (!batteryExempt) {
+                Text(
+                    text = stringResource(R.string.phpmyadmin_battery_warning),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PocketSampColors.StatusWarning
+                )
+                PocketSecondaryButton(
+                    text = stringResource(R.string.phpmyadmin_battery_allow),
+                    onClick = {
+                        openError = null
+                        if (!requestIgnoreBatteryOptimizations(context)) {
+                            openError = context.getString(
+                                R.string.phpmyadmin_battery_open_failed
+                            )
+                        }
+                    },
+                    testTag = "phpmyadmin_battery_button",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             if (!mariaDbRunning) {
                 Text(
                     text = stringResource(R.string.phpmyadmin_mariadb_warning),
@@ -866,4 +901,27 @@ private fun PhpMyAdminCard(
             }
         }
     }
+}
+
+/** Aplikasi sudah dikecualikan dari optimasi baterai? (API 23+; minSdk 24) */
+private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+    val powerManager =
+        context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            ?: return true
+    return powerManager.isIgnoringBatteryOptimizations(context.packageName)
+}
+
+/**
+ * Minta pengecualian optimasi baterai untuk package ini. Fallback ke
+ * daftar pengaturan baterai bila dialog langsung tidak tersedia
+ * (sebagian OEM). False bila keduanya gagal dibuka.
+ */
+private fun requestIgnoreBatteryOptimizations(context: Context): Boolean {
+    val direct = Intent(
+        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+        Uri.parse("package:" + context.packageName)
+    )
+    if (runCatching { context.startActivity(direct) }.isSuccess) return true
+    val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    return runCatching { context.startActivity(fallback) }.isSuccess
 }
