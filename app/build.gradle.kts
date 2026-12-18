@@ -60,8 +60,8 @@ val downloadPhpMyAdminRuntime = tasks.register("downloadPhpMyAdminRuntime") {
       val extractDir = java.io.File(genDir, "php-extract")
       extractDir.deleteRecursively()
       extractDir.mkdirs()
-      copy {
-        from(tarTree(resources.gzip(archive)))
+      project.copy {
+        from(project.tarTree(project.resources.gzip(archive)))
         into(extractDir)
       }
       val php = java.io.File(extractDir, "php")
@@ -161,8 +161,8 @@ android {
   sourceSets {
     getByName("main") {
       // Hasil unduhan task downloadPhpMyAdminRuntime: libphp.so + aset phpmyadmin.tar.xz
-      jniLibs.srcDirs(phpMyAdminGenDir.get().dir("jniLibs").asFile)
-      assets.srcDirs(phpMyAdminGenDir.get().dir("assets").asFile)
+      jniLibs.srcDir(phpMyAdminGenDir.get().dir("jniLibs").asFile)
+      assets.srcDir(phpMyAdminGenDir.get().dir("assets").asFile)
     }
   }
 }
