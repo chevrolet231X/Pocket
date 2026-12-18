@@ -42,6 +42,9 @@ object AppConstants {
     const val LIB_ANDROID_SHIM = "libandroid_shim.so"
     const val LIB_PHP = "libphp.so"
 
+    /** Supervisor ptrace PHP (app/src/main/cpp/php_supervisor.c). */
+    const val LIB_PHP_SUPERVISOR = "libphpsupervisor.so"
+
     // phpMyAdmin (fitur opsional, hanya arm64): binary PHP statis di jniLibs
     // arm64-v8a + arsip phpMyAdmin resmi sebagai aset. Deteksi keberadaannya
     // ada di PhpMyAdminManager.detect() dan grup phpmyadmin RuntimeChecker.

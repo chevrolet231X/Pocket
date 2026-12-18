@@ -129,6 +129,13 @@ class PhpMyAdminManager(context: Context) {
     val phpBinary: File
         get() = File(appContext.applicationInfo.nativeLibraryDir, AppConstants.LIB_PHP)
 
+    /** Supervisor ptrace yang menjalankan PHP (lihat php_supervisor.c). */
+    val supervisorBinary: File
+        get() = File(
+            appContext.applicationInfo.nativeLibraryDir,
+            AppConstants.LIB_PHP_SUPERVISOR
+        )
+
     val installDir: File
         get() = File(
             File(appContext.filesDir, AppConstants.RUNTIME_DIR),
@@ -629,25 +636,34 @@ class PhpMyAdminManager(context: Context) {
                     AppConstants.MARIADB_SOCKET_FILE
                 ).absolutePath
 
-                // Handler SIGSYS: Android seccomp menjawab syscall
+                // PHP dijalankan di bawah supervisor ptrace:
+                // seccomp aplikasi Android menjawab syscall
                 // terlarang dengan SIGSYS (exit code 159), bukan
-                // ENOSYS. Terbukti di perangkat 2026-12-18: proses
-                // PHP mati seketika pada request pertama ke
-                // phpMyAdmin pengguna. Binary PHP statis (musl)
-                // memuat syscall yang diblokir filter aplikasi
-                // Android, mis. faccessat2 (439, jalur eaccess) dan
-                // io_uring (425-427, Swoole). Filter Android memakai
-                // SECCOMP_RET_TRAP, jadi SIGSYS bisa ditangkap:
-                // handler pcntl mencatat backtrace PHP pemicunya ke
-                // log dan membiarkan proses lanjut (syscall yang
-                // ditolak tidak dijalankan; pemanggil menerima
-                // kegagalan, bukan kematian proses). Tanpa handler
-                // ini satu syscall terlarang membunuh server.
-                val prependFile = File(runtimeBase, "pocketsamp-prepend.php")
-                runtimeBase.mkdirs()
-                prependFile.writeText(SIGSYS_HANDLER_PHP)
+                // ENOSYS, dan binary PHP statis musl memuat syscall
+                // terlarang itu (faccessat2 jalur eaccess, io_uring
+                // Swoole, SysV IPC) — terbukti membunuh proses pada
+                // request pertama ke phpMyAdmin pengguna
+                // (2026-12-18). Handler SIGSYS dari PHP tidak bisa
+                // dipakai karena pcntl hanya aktif di SAPI CLI,
+                // bukan cli-server. Supervisor menangkap SIGSYS,
+                // menjawab syscall itu -ENOSYS, dan melanjutkan
+                // PHP; fallback musl/liburing lalu bekerja normal.
+                // Bila supervisor tidak ada (build lama), PHP tetap
+                // dijalankan langsung sebagai cadangan.
+                val supervisor = supervisorBinary
+                val useSupervisor = supervisor.isFile
+                appendDiagnostic(
+                    if (useSupervisor) {
+                        "PHP dijalankan di bawah supervisor ptrace " +
+                            "(syscall terlarang seccomp dijawab ENOSYS)"
+                    } else {
+                        "Supervisor ptrace tidak ditemukan, PHP " +
+                            "dijalankan langsung"
+                    }
+                )
 
-                val command = listOf(
+                val command = listOfNotNull(
+                    if (useSupervisor) supervisor.absolutePath else null,
                     phpBinary.absolutePath,
                     // config.inc.php pengguna umumnya host='localhost',
                     // yang bagi mysqli berarti koneksi Unix socket
@@ -674,7 +690,6 @@ class PhpMyAdminManager(context: Context) {
                     "-d", "opcache.enable_cli=0",
                     "-d", "display_errors=Off",
                     "-d", "log_errors=On",
-                    "-d", "auto_prepend_file=${prependFile.absolutePath}",
                     "-S", "${AppConstants.PHPMYADMIN_HOST}:${AppConstants.PHPMYADMIN_PORT}",
                     "-t", dir.absolutePath
                 )
@@ -1028,32 +1043,6 @@ class PhpMyAdminManager(context: Context) {
     companion object {
         private const val TAG = "PhpMyAdminManager"
 
-        /**
-         * Isi auto_prepend_file: pasang handler SIGSYS (31) agar
-         * syscall yang diblokir seccomp Android tidak membunuh
-         * proses PHP. Handler mencatat backtrace pemicu (maksimal
-         * 5 kali per request) ke log server lewat error_log, lalu
-         * eksekusi lanjut; pemanggil syscall menerima kegagalan.
-         * Tidak mengeluarkan output apa pun ke respons.
-         */
-        private const val SIGSYS_HANDLER_PHP = """<?php
-if (function_exists('pcntl_signal') && function_exists('pcntl_async_signals')) {
-    pcntl_async_signals(true);
-    ${'$'}GLOBALS['__pocketsamp_sigsys_count'] = 0;
-    pcntl_signal(31, function (${'$'}signo, ${'$'}siginfo = null) {
-        ${'$'}n = ++${'$'}GLOBALS['__pocketsamp_sigsys_count'];
-        if (${'$'}n <= 5) {
-            ${'$'}frames = [];
-            foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 12) as ${'$'}f) {
-                ${'$'}frames[] = (${'$'}f['file'] ?? '?') . ':' . (${'$'}f['line'] ?? '?')
-                    . ' ' . (${'$'}f['function'] ?? '');
-            }
-            error_log('[PocketSamp] SIGSYS syscall diblokir seccomp Android ke-'
-                . ${'$'}n . ' saat: ' . implode(' <- ', ${'$'}frames));
-        }
-    });
-}
-"""
         private val sharedMutex = Mutex()
         private val sharedState =
             MutableStateFlow<PhpMyAdminState>(PhpMyAdminState.Stopped)

@@ -85,14 +85,18 @@ tidak ditemukan/tanpa izin = WARN, tidak mengunci runtime inti).
    sehat berulang-ulang. Manifest juga memasang
    `network_security_config` yang hanya mengizinkan cleartext ke
    loopback (127.0.0.1/localhost); tujuan lain tetap wajib HTTPS.
-   Server juga dijalankan dengan `auto_prepend_file` berisi handler
-   SIGSYS (pcntl): seccomp aplikasi Android menjawab syscall
-   terlarang (mis. faccessat2/io_uring di binary PHP statis musl)
-   dengan SIGSYS/exit 159, bukan ENOSYS — terbukti membunuh proses
-   pada request pertama ke phpMyAdmin pengguna (2026-12-18).
-   Filter Android memakai SECCOMP_RET_TRAP sehingga sinyal bisa
-   ditangkap; handler mencatat backtrace PHP pemicunya ke log dan
-   proses lanjut dengan syscall itu gagal, bukan mati.
+   PHP dijalankan di bawah supervisor ptrace
+   (`app/src/main/cpp/php_supervisor.c`, dipaketkan sebagai
+   `libphpsupervisor.so`): seccomp aplikasi Android menjawab
+   syscall terlarang (mis. faccessat2/io_uring di binary PHP statis
+   musl) dengan SIGSYS/exit 159, bukan ENOSYS — terbukti membunuh
+   proses pada request pertama ke phpMyAdmin pengguna (2026-12-18).
+   Handler SIGSYS dari PHP tidak bisa dipakai (pcntl hanya aktif di
+   SAPI CLI, bukan cli-server), jadi supervisor menangkap SIGSYS
+   lewat ptrace, menjawab syscall itu `-ENOSYS`, dan melanjutkan
+   PHP; fallback musl/liburing bekerja normal. Syscall yang
+   ditolak dicatat ke log server. Exit code supervisor sama dengan
+   exit code PHP.
 4. **Watchdog**: selama aktif, `PhpMyAdminService` (foreground service)
    memeriksa proses PHP + probe HTTP tiap 3 detik. Proses mati/tidak
    menjawab -> restart otomatis dengan backoff 1/2/4/8/16 detik mentok

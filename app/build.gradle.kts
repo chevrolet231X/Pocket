@@ -248,6 +248,14 @@ android {
     // supaya aset tersimpan apa adanya dan bisa diverifikasi checker.
     noCompress += listOf("xz")
   }
+  // Supervisor ptrace (app/src/main/cpp): menjalankan PHP statis di
+  // bawah ptrace agar syscall yang diblokir seccomp Android dijawab
+  // ENOSYS, bukan membunuh proses dengan SIGSYS (exit 159).
+  externalNativeBuild {
+    cmake {
+      path = file("src/main/cpp/CMakeLists.txt")
+    }
+  }
   sourceSets {
     getByName("main") {
       // Hasil unduhan task downloadPhpMyAdminRuntime: libphp.so + aset phpmyadmin.tar.xz
