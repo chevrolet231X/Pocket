@@ -1,5 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
-import java.net.URL
+import File
+import java.net.URI
 import java.security.MessageDigest
 
 // phpMyAdmin: binary PHP statis (31,8 MB) dan arsip phpMyAdmin tidak
@@ -18,7 +19,7 @@ val phpMyAdminAssetUrl =
 val phpMyAdminAssetSha256 =
   "6bc0a920df4397b6b25a088428697ccb7514b8f19eb02def5f193dd8f8256f57"
 
-fun sha256Of(file: java.io.File): String {
+fun sha256Of(file: File): String {
   val digest = MessageDigest.getInstance("SHA-256")
   file.inputStream().use { input ->
     val buffer = ByteArray(64 * 1024)
@@ -31,11 +32,11 @@ fun sha256Of(file: java.io.File): String {
   return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
-fun downloadVerified(url: String, sha256: String, dest: java.io.File) {
+fun downloadVerified(url: String, sha256: String, dest: File) {
   if (dest.isFile && sha256Of(dest) == sha256) return
   dest.parentFile.mkdirs()
-  val tmp = java.io.File(dest.parentFile, dest.name + ".download")
-  URL(url).openStream().use { input ->
+  val tmp = File(dest.parentFile, dest.name + ".download")
+  URI(url).toURL().openStream().use { input ->
     tmp.outputStream().use { output -> input.copyTo(output) }
   }
   val actual = sha256Of(tmp)
@@ -49,22 +50,22 @@ fun downloadVerified(url: String, sha256: String, dest: java.io.File) {
 val downloadPhpMyAdminRuntime = tasks.register("downloadPhpMyAdminRuntime") {
   description = "Unduh PHP statis + phpMyAdmin (terverifikasi SHA-256) untuk dipaketkan ke APK"
   val genDir = phpMyAdminGenDir.get().asFile
-  val libPhp = java.io.File(genDir, "jniLibs/arm64-v8a/libphp.so")
-  val asset = java.io.File(genDir, "assets/phpmyadmin.tar.xz")
+  val libPhp = File(genDir, "jniLibs/arm64-v8a/libphp.so")
+  val asset = File(genDir, "assets/phpmyadmin.tar.xz")
   outputs.files(libPhp, asset)
   doLast {
     downloadVerified(phpMyAdminAssetUrl, phpMyAdminAssetSha256, asset)
     if (!libPhp.isFile || sha256Of(libPhp) != phpBinarySha256) {
-      val archive = java.io.File(genDir, "php-8.3.32-cli-linux-aarch64.tar.gz")
+      val archive = File(genDir, "php-8.3.32-cli-linux-aarch64.tar.gz")
       downloadVerified(phpArchiveUrl, phpArchiveSha256, archive)
-      val extractDir = java.io.File(genDir, "php-extract")
+      val extractDir = File(genDir, "php-extract")
       extractDir.deleteRecursively()
       extractDir.mkdirs()
       project.copy {
         from(project.tarTree(project.resources.gzip(archive)))
         into(extractDir)
       }
-      val php = java.io.File(extractDir, "php")
+      val php = File(extractDir, "php")
       check(php.isFile) { "Binary php tidak ditemukan di arsip $archive" }
       check(sha256Of(php) == phpBinarySha256) { "SHA-256 binary php tidak cocok" }
       libPhp.parentFile.mkdirs()
