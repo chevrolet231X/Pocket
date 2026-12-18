@@ -1,79 +1,165 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
-import File
+import java.io.File
 import java.net.URI
 import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.TaskAction
+import org.gradle.work.DisableCachingByDefault
 
 // phpMyAdmin: binary PHP statis (31,8 MB) dan arsip phpMyAdmin tidak
 // di-commit ke repo. Gradle mengunduhnya saat build dari URL resmi
 // yang dipin versinya, memverifikasi SHA-256, lalu menaruhnya di
 // folder generated yang ikut dipaketkan ke APK.
-val phpMyAdminGenDir = layout.buildDirectory.dir("generated/phpmyadmin")
-val phpArchiveUrl =
-  "https://dl.static-php.dev/static-php-cli/bulk/php-8.3.32-cli-linux-aarch64.tar.gz"
-val phpArchiveSha256 =
-  "4c29858ecfa30d93e854d17494f422b593afa6da8ec80ae979191e69604dc955"
-val phpBinarySha256 =
-  "fb6c16b09aac80f90d2ff450c00ad278bac172129ed61073bce6cd365277aae3"
-val phpMyAdminAssetUrl =
-  "https://files.phpmyadmin.net/phpMyAdmin/5.2.3/phpMyAdmin-5.2.3-english.tar.xz"
-val phpMyAdminAssetSha256 =
-  "6bc0a920df4397b6b25a088428697ccb7514b8f19eb02def5f193dd8f8256f57"
+//
+// Task-nya kelas abstrak dengan input/output terdeklarasi, bukan
+// doLast yang menangkap variabel/fungsi script dan memanggil
+// project.* saat eksekusi: gradle.properties mengaktifkan
+// configuration cache, dan pola lama itu tidak kompatibel.
+@DisableCachingByDefault(because = "Mengunduh dari jaringan; hasil diverifikasi SHA-256")
+abstract class DownloadPhpMyAdminRuntimeTask : DefaultTask() {
+  @get:Input
+  abstract val phpArchiveUrl: Property<String>
 
-fun sha256Of(file: File): String {
-  val digest = MessageDigest.getInstance("SHA-256")
-  file.inputStream().use { input ->
-    val buffer = ByteArray(64 * 1024)
-    while (true) {
-      val read = input.read(buffer)
-      if (read <= 0) break
-      digest.update(buffer, 0, read)
-    }
-  }
-  return digest.digest().joinToString("") { "%02x".format(it) }
-}
+  @get:Input
+  abstract val phpArchiveSha256: Property<String>
 
-fun downloadVerified(url: String, sha256: String, dest: File) {
-  if (dest.isFile && sha256Of(dest) == sha256) return
-  dest.parentFile.mkdirs()
-  val tmp = File(dest.parentFile, dest.name + ".download")
-  URI(url).toURL().openStream().use { input ->
-    tmp.outputStream().use { output -> input.copyTo(output) }
-  }
-  val actual = sha256Of(tmp)
-  check(actual == sha256) {
-    "SHA-256 tidak cocok untuk $url: dapat $actual, harusnya $sha256"
-  }
-  if (dest.exists()) dest.delete()
-  check(tmp.renameTo(dest)) { "Gagal memindahkan hasil unduhan ke $dest" }
-}
+  @get:Input
+  abstract val phpBinarySha256: Property<String>
 
-val downloadPhpMyAdminRuntime = tasks.register("downloadPhpMyAdminRuntime") {
-  description = "Unduh PHP statis + phpMyAdmin (terverifikasi SHA-256) untuk dipaketkan ke APK"
-  val genDir = phpMyAdminGenDir.get().asFile
-  val libPhp = File(genDir, "jniLibs/arm64-v8a/libphp.so")
-  val asset = File(genDir, "assets/phpmyadmin.tar.xz")
-  outputs.files(libPhp, asset)
-  doLast {
-    downloadVerified(phpMyAdminAssetUrl, phpMyAdminAssetSha256, asset)
-    if (!libPhp.isFile || sha256Of(libPhp) != phpBinarySha256) {
+  @get:Input
+  abstract val phpMyAdminAssetUrl: Property<String>
+
+  @get:Input
+  abstract val phpMyAdminAssetSha256: Property<String>
+
+  @get:OutputFile
+  abstract val libPhp: RegularFileProperty
+
+  @get:OutputFile
+  abstract val phpMyAdminAsset: RegularFileProperty
+
+  @TaskAction
+  fun run() {
+    downloadVerified(
+      phpMyAdminAssetUrl.get(),
+      phpMyAdminAssetSha256.get(),
+      phpMyAdminAsset.get().asFile,
+    )
+    val libPhpFile = libPhp.get().asFile
+    if (!libPhpFile.isFile || sha256Of(libPhpFile) != phpBinarySha256.get()) {
+      // libPhp = <genDir>/jniLibs/arm64-v8a/libphp.so
+      val genDir = libPhpFile.parentFile.parentFile.parentFile
       val archive = File(genDir, "php-8.3.32-cli-linux-aarch64.tar.gz")
-      downloadVerified(phpArchiveUrl, phpArchiveSha256, archive)
-      val extractDir = File(genDir, "php-extract")
-      extractDir.deleteRecursively()
-      extractDir.mkdirs()
-      project.copy {
-        from(project.tarTree(project.resources.gzip(archive)))
-        into(extractDir)
+      downloadVerified(phpArchiveUrl.get(), phpArchiveSha256.get(), archive)
+      extractPhpBinary(archive, libPhpFile)
+      check(sha256Of(libPhpFile) == phpBinarySha256.get()) {
+        "SHA-256 binary php tidak cocok"
       }
-      val php = File(extractDir, "php")
-      check(php.isFile) { "Binary php tidak ditemukan di arsip $archive" }
-      check(sha256Of(php) == phpBinarySha256) { "SHA-256 binary php tidak cocok" }
-      libPhp.parentFile.mkdirs()
-      php.copyTo(libPhp, overwrite = true)
-      libPhp.setExecutable(true, false)
+      libPhpFile.setExecutable(true, false)
     }
   }
+
+  private fun sha256Of(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+      val buffer = ByteArray(64 * 1024)
+      while (true) {
+        val read = input.read(buffer)
+        if (read <= 0) break
+        digest.update(buffer, 0, read)
+      }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+  }
+
+  private fun downloadVerified(url: String, sha256: String, dest: File) {
+    if (dest.isFile && sha256Of(dest) == sha256) return
+    dest.parentFile.mkdirs()
+    val tmp = File(dest.parentFile, dest.name + ".download")
+    URI(url).toURL().openStream().use { input ->
+      tmp.outputStream().use { output -> input.copyTo(output) }
+    }
+    val actual = sha256Of(tmp)
+    check(actual == sha256) {
+      "SHA-256 tidak cocok untuk $url: dapat $actual, harusnya $sha256"
+    }
+    if (dest.exists()) dest.delete()
+    check(tmp.renameTo(dest)) { "Gagal memindahkan hasil unduhan ke $dest" }
+  }
+
+  // Arsip PHP yang dipin SHA-256-nya berisi tepat satu entri ustar
+  // bernama "php", jadi ekstraksinya cukup membaca header tar
+  // pertama dan menyalin isinya; tidak perlu project.tarTree yang
+  // dilarang configuration cache saat task dieksekusi.
+  private fun extractPhpBinary(archive: File, dest: File) {
+    GZIPInputStream(archive.inputStream()).use { input ->
+      val header = ByteArray(512)
+      check(readFully(input, header) == header.size) { "Arsip php kosong: $archive" }
+      val name = String(header, 0, 100, Charsets.UTF_8).trim('\u0000', ' ')
+      check(name == "php") { "Entri pertama arsip php bukan 'php': '$name'" }
+      val sizeText = String(header, 124, 12, Charsets.UTF_8).trim('\u0000', ' ')
+      val size = sizeText.toLong(8)
+      dest.parentFile.mkdirs()
+      val tmp = File(dest.parentFile, dest.name + ".extract")
+      tmp.outputStream().use { output ->
+        val buffer = ByteArray(64 * 1024)
+        var remaining = size
+        while (remaining > 0) {
+          val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+          check(read > 0) { "Arsip php terpotong di tengah binary" }
+          output.write(buffer, 0, read)
+          remaining -= read
+        }
+      }
+      if (dest.exists()) dest.delete()
+      check(tmp.renameTo(dest)) { "Gagal memindahkan binary php ke $dest" }
+    }
+  }
+
+  private fun readFully(input: GZIPInputStream, buffer: ByteArray): Int {
+    var total = 0
+    while (total < buffer.size) {
+      val read = input.read(buffer, total, buffer.size - total)
+      if (read <= 0) break
+      total += read
+    }
+    return total
+  }
 }
+
+val phpMyAdminGenDir = layout.buildDirectory.dir("generated/phpmyadmin")
+
+val downloadPhpMyAdminRuntime =
+  tasks.register<DownloadPhpMyAdminRuntimeTask>("downloadPhpMyAdminRuntime") {
+    description =
+      "Unduh PHP statis + phpMyAdmin (terverifikasi SHA-256) untuk dipaketkan ke APK"
+    phpArchiveUrl.set(
+      "https://dl.static-php.dev/static-php-cli/bulk/php-8.3.32-cli-linux-aarch64.tar.gz"
+    )
+    phpArchiveSha256.set(
+      "4c29858ecfa30d93e854d17494f422b593afa6da8ec80ae979191e69604dc955"
+    )
+    phpBinarySha256.set(
+      "fb6c16b09aac80f90d2ff450c00ad278bac172129ed61073bce6cd365277aae3"
+    )
+    phpMyAdminAssetUrl.set(
+      "https://files.phpmyadmin.net/phpMyAdmin/5.2.3/phpMyAdmin-5.2.3-english.tar.xz"
+    )
+    phpMyAdminAssetSha256.set(
+      "6bc0a920df4397b6b25a088428697ccb7514b8f19eb02def5f193dd8f8256f57"
+    )
+    libPhp.set(
+      layout.buildDirectory.file("generated/phpmyadmin/jniLibs/arm64-v8a/libphp.so")
+    )
+    phpMyAdminAsset.set(
+      layout.buildDirectory.file("generated/phpmyadmin/assets/phpmyadmin.tar.xz")
+    )
+  }
 
 // preBuild dibuat AGP belakangan; configureEach aman dievaluasi sekarang.
 tasks.configureEach {
