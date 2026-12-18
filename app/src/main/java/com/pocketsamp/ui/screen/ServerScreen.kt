@@ -37,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -81,6 +82,8 @@ import com.pocketsamp.core.ProcessUtils
 import com.pocketsamp.data.AppPreferencesState
 import com.pocketsamp.data.FolderInspection
 import com.pocketsamp.data.ServerProfile
+import com.pocketsamp.runtime.RuntimeCheckReport
+import com.pocketsamp.runtime.RuntimeCheckStatus
 import com.pocketsamp.runtime.RuntimeInstallState
 import com.pocketsamp.server.DbRuntimeSnapshot
 import com.pocketsamp.server.ServerRuntimeSnapshot
@@ -105,6 +108,7 @@ import com.pocketsamp.viewmodel.ServerUiFeedback
 @Composable
 fun ServerScreen(
     runtimeState: RuntimeInstallState,
+    runtimeCheckReport: RuntimeCheckReport?,
     preferencesState: AppPreferencesState,
     serverSnapshot: ServerRuntimeSnapshot,
     dbSnapshot: DbRuntimeSnapshot,
@@ -116,6 +120,7 @@ fun ServerScreen(
     isWaitingForAutoDb: Boolean,
     feedback: ServerUiFeedback?,
     onRetryRuntime: () -> Unit,
+    onRunRuntimeChecker: () -> Unit,
     onRefreshEnvironment: () -> Unit,
     onSelectProfile: (String) -> Unit,
     onSaveProfile: (String?, String, String, String, Boolean, Boolean) -> Unit,
@@ -286,6 +291,11 @@ fun ServerScreen(
                         onRetry = onRetryRuntime
                     )
                 }
+
+                RuntimeCheckerCard(
+                    report = runtimeCheckReport,
+                    onRunChecker = onRunRuntimeChecker
+                )
 
                 AnimatedVisibility(visible = !hasStoragePermission) {
                     StoragePermissionCard(
@@ -476,7 +486,131 @@ private fun RuntimeStatusCard(
                 }
             }
 
-            RuntimeInstallState.Ready -> Unit
+            is RuntimeInstallState.Ready -> Unit
+        }
+    }
+}
+
+@Composable
+private fun RuntimeCheckerCard(
+    report: RuntimeCheckReport?,
+    onRunChecker: () -> Unit
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val allPass = report != null && report.isReady
+    PocketCard {
+        Column(verticalArrangement = Arrangement.spacedBy(PocketSampDimens.Space12)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(PocketSampDimens.Space8)
+            ) {
+                Icon(
+                    imageVector = if (allPass) {
+                        Icons.Outlined.CheckCircle
+                    } else {
+                        Icons.Outlined.WarningAmber
+                    },
+                    contentDescription = null,
+                    tint = if (allPass) {
+                        PocketSampColors.StatusActive
+                    } else {
+                        PocketSampColors.StatusWarning
+                    }
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.runtime_checker_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = PocketSampColors.TextPrimary
+                    )
+                    Text(
+                        text = if (report == null) {
+                            stringResource(R.string.runtime_checker_not_run)
+                        } else {
+                            stringResource(
+                                R.string.runtime_checker_summary,
+                                report.passCount,
+                                report.warnCount,
+                                report.failCount
+                            )
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = PocketSampColors.TextSecondary
+                    )
+                }
+            }
+
+            if (expanded && report != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(PocketSampDimens.Space8)) {
+                    report.items.forEach { item ->
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(
+                                PocketSampDimens.Space8
+                            )
+                        ) {
+                            Icon(
+                                imageVector = when (item.status) {
+                                    RuntimeCheckStatus.PASS ->
+                                        Icons.Outlined.CheckCircle
+                                    RuntimeCheckStatus.WARN,
+                                    RuntimeCheckStatus.FAIL ->
+                                        Icons.Outlined.WarningAmber
+                                },
+                                contentDescription = null,
+                                tint = when (item.status) {
+                                    RuntimeCheckStatus.PASS ->
+                                        PocketSampColors.StatusActive
+                                    RuntimeCheckStatus.WARN ->
+                                        PocketSampColors.StatusWarning
+                                    RuntimeCheckStatus.FAIL ->
+                                        PocketSampColors.StatusWarning
+                                },
+                                modifier = Modifier.size(PocketSampDimens.SmallIconSize)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = PocketSampColors.TextPrimary
+                                )
+                                Text(
+                                    text = item.detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PocketSampColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(PocketSampDimens.Space8),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                PocketSecondaryButton(
+                    text = stringResource(R.string.runtime_checker_run),
+                    onClick = onRunChecker,
+                    icon = Icons.Outlined.Refresh,
+                    testTag = "runtime_checker_run_button",
+                    modifier = Modifier.weight(1f)
+                )
+                if (report != null) {
+                    PocketSecondaryButton(
+                        text = stringResource(
+                            if (expanded) {
+                                R.string.runtime_checker_hide
+                            } else {
+                                R.string.runtime_checker_show
+                            }
+                        ),
+                        onClick = { expanded = !expanded },
+                        testTag = "runtime_checker_detail_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
         }
     }
 }

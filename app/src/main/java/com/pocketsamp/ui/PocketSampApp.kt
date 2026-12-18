@@ -115,6 +115,7 @@ fun PocketSampApp(
     val reduceMotion = rememberReduceMotion()
 
     val runtimeState by serverViewModel.runtimeState.collectAsStateWithLifecycle()
+    val runtimeCheckReport by serverViewModel.runtimeCheckReport.collectAsStateWithLifecycle()
     val preferencesState by serverViewModel.preferencesState.collectAsStateWithLifecycle()
     val serverSnapshot by serverViewModel.serverSnapshot.collectAsStateWithLifecycle()
     val dbSnapshot by serverViewModel.dbSnapshot.collectAsStateWithLifecycle()
@@ -193,6 +194,7 @@ fun PocketSampApp(
                     composable(AppConstants.ROUTE_SERVER) {
                         ServerScreen(
                             runtimeState = runtimeState,
+                            runtimeCheckReport = runtimeCheckReport,
                             preferencesState = preferencesState,
                             serverSnapshot = serverSnapshot,
                             dbSnapshot = dbSnapshot,
@@ -204,6 +206,7 @@ fun PocketSampApp(
                             isWaitingForAutoDb = isWaitingForAutoDb,
                             feedback = serverFeedback,
                             onRetryRuntime = serverViewModel::retryRuntimeInstall,
+                            onRunRuntimeChecker = serverViewModel::runRuntimeChecker,
                             onRefreshEnvironment = serverViewModel::refreshEnvironmentState,
                             onSelectProfile = serverViewModel::selectProfile,
                             onSaveProfile = serverViewModel::saveProfile,

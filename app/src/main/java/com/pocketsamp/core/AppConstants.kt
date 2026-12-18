@@ -7,7 +7,9 @@ object AppConstants {
     const val KEY_MARIADB_BUFFER_POOL_MB = "mariadb_buffer_pool_mb"
     const val KEY_NORMALIZE_MYSQL8_IMPORT = "normalize_mysql8_import"
 
-    const val RUNTIME_VERSION = 1
+    // v2: instalasi lama yang setengah terekstrak (marker v1) wajib diekstrak ulang
+    // dan diverifikasi RuntimeChecker sebelum dinyatakan siap.
+    const val RUNTIME_VERSION = 2
     const val RUNTIME_DIR = "runtime"
     const val EXEC_CACHE_DIR = "exec_cache"
     const val SYSROOT_ARCHIVE_ASSET = "sysroot-i386.tar.xz"
@@ -15,6 +17,21 @@ object AppConstants {
     const val SYSROOT_MARKER = ".sysroot_ready_v$RUNTIME_VERSION"
 
     const val MARIADB_ASSETS_ARCHIVE = "mariadb-assets.tar.xz"
+
+    // Integritas aset runtime. RuntimeChecker membandingkan ukuran + SHA-256
+    // aset di dalam APK dengan nilai ini, jadi aset hilang/terpotong/tertukar
+    // (mis. build lama yang mencari *.tar.gz) ketahuan sebelum ekstraksi.
+    // Kalau aset diganti, perbarui kedua nilai ini DAN naikkan RUNTIME_VERSION.
+    const val SYSROOT_ARCHIVE_SIZE_BYTES = 5792740L
+    const val SYSROOT_ARCHIVE_SHA256 =
+        "f165fa1635eb83c1d32c8318cec7c589e6a6f6e65ca0f04a3dbb8170698880ac"
+    const val MARIADB_ASSETS_SIZE_BYTES = 28752L
+    const val MARIADB_ASSETS_SHA256 =
+        "12ba99875416d1cae84bbe49f91726744c341f6234e0f3e1395a8818c92d0d67"
+
+    // Sysroot terurai ~23,7 MB + aset MariaDB ~0,1 MB; staging atomik butuh
+    // ruang untuk salinan lama dan baru sekaligus, jadi minta margin aman.
+    const val RUNTIME_MIN_FREE_BYTES = 96L * 1024L * 1024L
     const val MARIADB_ASSETS_DIR_NAME = "mariadb-assets"
     const val MARIADB_ASSETS_MARKER = ".mariadb_assets_ready_v$RUNTIME_VERSION"
 

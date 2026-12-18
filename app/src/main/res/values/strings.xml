@@ -28,6 +28,12 @@
     <string name="runtime_extract_stage">Mengekstrak %1$s (%2$d berkas)</string>
     <string name="runtime_error_title">Runtime belum siap</string>
     <string name="runtime_retry">Coba Siapkan Ulang</string>
+    <string name="runtime_checker_title">Checker Runtime</string>
+    <string name="runtime_checker_not_run">Belum dicek</string>
+    <string name="runtime_checker_summary">%1$d lolos, %2$d peringatan, %3$d gagal</string>
+    <string name="runtime_checker_run">Cek Ulang</string>
+    <string name="runtime_checker_show">Lihat Detail</string>
+    <string name="runtime_checker_hide">Sembunyikan Detail</string>
     <string name="permission_storage_title">Izin akses folder gamemode</string>
     <string name="permission_storage_desc">Aplikasi membutuhkan akses semua berkas agar server dapat membaca dan menulis folder gamemode langsung tanpa menyalin ulang.</string>
     <string name="permission_storage_denied">Izin penyimpanan ditolak. Aktifkan izin lewat Pengaturan aplikasi agar folder gamemode dapat diakses langsung.</string>

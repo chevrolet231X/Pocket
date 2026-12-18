@@ -10,6 +10,7 @@ import com.pocketsamp.core.ProcessUtils
 import com.pocketsamp.data.AppPreferencesState
 import com.pocketsamp.data.FolderInspection
 import com.pocketsamp.data.ServerProfile
+import com.pocketsamp.runtime.RuntimeCheckReport
 import com.pocketsamp.runtime.RuntimeInstallState
 import com.pocketsamp.server.DbRuntimeSnapshot
 import com.pocketsamp.server.ServerRuntimeSnapshot
@@ -46,6 +47,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
     private val databaseController = container.databaseController
 
     val runtimeState: StateFlow<RuntimeInstallState> = runtimeInstaller.state
+    val runtimeCheckReport: StateFlow<RuntimeCheckReport?> = runtimeInstaller.checkReport
     val preferencesState: StateFlow<AppPreferencesState> = profileRepository.preferencesFlow
         .stateIn(
             scope = viewModelScope,
@@ -118,6 +120,20 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
     fun retryRuntimeInstall() {
         viewModelScope.launch {
             runtimeInstaller.ensureInstalled(forceReinstall = true)
+        }
+    }
+
+    fun runRuntimeChecker() {
+        viewModelScope.launch {
+            val report = runtimeInstaller.runChecker()
+            _feedback.value = ServerUiFeedback(
+                message = if (report.isReady) {
+                    "Checker runtime: semua lolos (${report.summary()})"
+                } else {
+                    "Checker runtime: ${report.summary()}\n${report.failureSummary()}"
+                },
+                isError = !report.isReady
+            )
         }
     }
 
