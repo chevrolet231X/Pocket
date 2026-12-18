@@ -78,6 +78,13 @@ tidak ditemukan/tanpa izin = WARN, tidak mengunci runtime inti).
    instalasi, log di `filesDir/runtime/phpmyadmin-server.log` (dirotasi
    pada 512 KB). Kesiapan dibuktikan health-check HTTP `GET /` (kode
    berapa pun = server menjawab), bukan sekadar port terbuka.
+   Health-check/probe memakai Socket mentah, bukan HttpURLConnection:
+   targetSdk >= 28 memblokir cleartext HTTP termasuk ke 127.0.0.1
+   ("Cleartext HTTP traffic to 127.0.0.1 not permitted", terbukti di
+   perangkat 2026-12-18), yang membuat watchdog me-restart server
+   sehat berulang-ulang. Manifest juga memasang
+   `network_security_config` yang hanya mengizinkan cleartext ke
+   loopback (127.0.0.1/localhost); tujuan lain tetap wajib HTTPS.
 4. **Watchdog**: selama aktif, `PhpMyAdminService` (foreground service)
    memeriksa proses PHP + probe HTTP tiap 3 detik. Proses mati/tidak
    menjawab -> restart otomatis dengan backoff 1/2/4/8/16 detik mentok

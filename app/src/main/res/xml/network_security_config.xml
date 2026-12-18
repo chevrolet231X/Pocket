@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cleartext HTTP hanya diizinkan ke loopback (server phpMyAdmin
+  lokal Pocket di 127.0.0.1:8080). Semua tujuan lain tetap wajib
+  HTTPS. Tanpa ini, targetSdk >= 28 memblokir HTTP ke 127.0.0.1
+  ("Cleartext HTTP traffic to 127.0.0.1 not permitted") dan
+  health-check/watchdog mengira server PHP sehat tidak menjawab.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

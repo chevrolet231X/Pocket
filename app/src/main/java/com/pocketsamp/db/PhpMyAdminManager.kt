@@ -25,9 +25,7 @@ import java.io.File
 import java.io.BufferedWriter
 import java.io.FileOutputStream
 import java.io.FileWriter
-import java.net.HttpURLConnection
 import java.net.InetSocketAddress
-import java.net.URL
 import java.net.Socket
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -866,23 +864,52 @@ class PhpMyAdminManager(context: Context) {
 
     private data class HttpProbe(val code: Int?, val error: String?)
 
-    /** GET ke server lokal; kode HTTP apa pun = server menjawab. */
+    /**
+     * GET ke server lokal lewat Socket mentah; kode HTTP apa pun =
+     * server menjawab.
+     *
+     * Sengaja BUKAN HttpURLConnection: targetSdk >= 28 memblokir
+     * cleartext HTTP secara bawaan, termasuk ke 127.0.0.1
+     * ("Cleartext HTTP traffic to 127.0.0.1 not permitted", terbukti
+     * di perangkat 2026-12-18). Health-check yang selalu gagal
+     * membuat watchdog membunuh dan me-restart server PHP yang
+     * sebenarnya sehat berulang-ulang, sehingga browser kena
+     * ERR_CONNECTION_REFUSED. Socket mentah tidak tunduk kebijakan
+     * cleartext dan probe ini hanya butuh baris status HTTP.
+     * (Manifest juga memasang network_security_config yang hanya
+     * mengizinkan cleartext ke loopback, untuk klien HTTP lain.)
+     */
     private fun httpGet(path: String, readTimeoutMs: Int = 5_000): HttpProbe {
-        var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(AppConstants.PHPMYADMIN_URL + path)
-                .openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 1_500
-                readTimeout = readTimeoutMs
-                instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "PocketSamp-healthcheck")
+            Socket().use { socket ->
+                socket.connect(
+                    InetSocketAddress(
+                        AppConstants.PHPMYADMIN_HOST,
+                        AppConstants.PHPMYADMIN_PORT
+                    ),
+                    1_500
+                )
+                socket.soTimeout = readTimeoutMs
+                val request = "GET $path HTTP/1.0\r\n" +
+                    "Host: ${AppConstants.PHPMYADMIN_HOST}:" +
+                    "${AppConstants.PHPMYADMIN_PORT}\r\n" +
+                    "User-Agent: PocketSamp-healthcheck\r\n" +
+                    "Connection: close\r\n\r\n"
+                socket.getOutputStream().apply {
+                    write(request.toByteArray(Charsets.US_ASCII))
+                    flush()
+                }
+                val statusLine = socket.getInputStream()
+                    .bufferedReader(Charsets.US_ASCII)
+                    .readLine()
+                    ?: return HttpProbe(null, "server menutup koneksi tanpa respons")
+                // Baris status: "HTTP/1.1 200 OK"
+                val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull()
+                    ?: return HttpProbe(null, "respons bukan HTTP: $statusLine")
+                HttpProbe(code, null)
             }
-            HttpProbe(connection.responseCode, null)
         } catch (e: Exception) {
             HttpProbe(null, "${e.javaClass.simpleName}: ${e.message}")
-        } finally {
-            runCatching { connection?.disconnect() }
         }
     }
 
