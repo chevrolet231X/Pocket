@@ -64,6 +64,22 @@ object AppConstants {
     const val PHPMYADMIN_SECRET_FILE = "phpmyadmin-blowfish.secret"
     const val PHPMYADMIN_READY_TIMEOUT_MS = 10000L
 
+    // Watchdog PhpMyAdminService: proses PHP bisa mati setelah start
+    // (terbukti di perangkat 2026-12-18: status Aktif tapi browser
+    // ERR_CONNECTION_REFUSED), jadi kesehatan diperiksa berkala dan
+    // proses di-restart otomatis dengan backoff. Sehat terus-menerus
+    // melewati ambang reset mengembalikan hitungan restart ke nol.
+    const val PHPMYADMIN_WATCHDOG_INTERVAL_MS = 3000L
+    const val PHPMYADMIN_WATCHDOG_MAX_RESTARTS = 5
+    const val PHPMYADMIN_WATCHDOG_BASE_DELAY_MS = 1000L
+    const val PHPMYADMIN_WATCHDOG_RESET_HEALTHY_MS = 60000L
+    // Probe HTTP yang gagal padahal proses hidup (mis. worker tunggal
+    // sedang sibuk melayani browser) baru dianggap mati setelah
+    // gagal berturut-turut sebanyak ini.
+    const val PHPMYADMIN_WATCHDOG_MAX_PROBE_FAILURES = 2
+    // Log server PHP dirotasi sederhana agar tidak membengkak.
+    const val PHPMYADMIN_LOG_MAX_BYTES = 512L * 1024L
+
     const val DEFAULT_SAMP_EXECUTABLE = "samp03svr"
     const val SAMP_SERVER_LOG_FILE = "server_log.txt"
     const val SAMP_CFG_FILE = "server.cfg"

@@ -20,8 +20,12 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.tukaani.xz.XZInputStream
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.BufferedWriter
 import java.io.FileOutputStream
+import java.io.FileWriter
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
+import java.net.URL
 import java.net.Socket
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -73,8 +77,18 @@ data class PhpMyAdminDetection(
 sealed interface PhpMyAdminState {
     data object Stopped : PhpMyAdminState
     data object Starting : PhpMyAdminState
-    data class Running(val url: String) : PhpMyAdminState
-    data class Error(val detail: String) : PhpMyAdminState
+
+    /**
+     * [lastHttpCode] = kode HTTP health-check GET / terakhir yang
+     * dijawab server (null bila health-check belum pernah berhasil);
+     * ditampilkan UI agar status Aktif tidak sekadar klaim port terbuka.
+     */
+    data class Running(val url: String, val lastHttpCode: Int? = null) :
+        PhpMyAdminState
+
+    /** [logTail] = ekor log server PHP untuk diagnosis di UI. */
+    data class Error(val detail: String, val logTail: String? = null) :
+        PhpMyAdminState
 }
 
 /**
@@ -472,9 +486,15 @@ class PhpMyAdminManager(context: Context) {
         mutex.withLock {
             try {
                 if (sharedProcess?.isAlive == true) {
-                    sharedState.value = PhpMyAdminState.Running(AppConstants.PHPMYADMIN_URL)
+                    val current = sharedState.value
+                    if (current !is PhpMyAdminState.Running) {
+                        sharedState.value =
+                            PhpMyAdminState.Running(AppConstants.PHPMYADMIN_URL)
+                    }
                     return@withLock Result.success(AppConstants.PHPMYADMIN_URL)
                 }
+                // Proses lama sudah mati (mis. crash setelah start):
+                // bersihkan referensinya agar start ulang bersih.
                 sharedProcess = null
 
                 val detection = detectBlocking()
@@ -524,46 +544,70 @@ class PhpMyAdminManager(context: Context) {
                 builder.environment()["HOME"] = tmpDir.absolutePath
                 val process = builder.start()
                 sharedProcess = process
-                // Drain output ke berkas log manual: ProcessBuilder.Redirect
-                // baru tersedia API 26, sedangkan minSdk aplikasi 24.
-                Thread {
-                    runCatching {
-                        process.inputStream.bufferedReader().useLines { lines ->
-                            lines.forEach { line -> logFile.appendText(line + "\n") }
-                        }
-                    }
-                }.apply { isDaemon = true; name = "phpmyadmin-log" }.start()
+                // Tutup stdin: PHP tidak membaca stdin, dan pipe yang
+                // terbuka bisa membuat proses menggantung.
+                runCatching { process.outputStream.close() }
+                startLogDrain(process, logFile)
 
+                // Kesiapan dibuktikan health-check HTTP nyata (GET /),
+                // bukan probe Socket connect-lalu-tutup: probe kosong
+                // terhadap server PHP satu worker tidak membuktikan
+                // apa-apa selain accept(), dan koneksi yang langsung
+                // ditutup hanya mengotori log. Kode HTTP apa pun
+                // (200/redirect/500 phpMyAdmin) berarti server menjawab.
                 val deadline =
                     System.currentTimeMillis() + AppConstants.PHPMYADMIN_READY_TIMEOUT_MS
-                var listening = false
+                var httpCode: Int? = null
+                var healthError: String? = null
                 while (System.currentTimeMillis() < deadline) {
                     if (!process.isAlive) break
-                    if (isPortListening()) {
-                        listening = true
+                    val probe = httpGet("/")
+                    if (probe.code != null) {
+                        httpCode = probe.code
                         break
                     }
-                    delay(200L)
+                    healthError = probe.error
+                    delay(300L)
                 }
-                if (!listening || !process.isAlive) {
-                    val tail = runCatching {
-                        logFile.readLines().takeLast(5).joinToString("\n")
-                    }.getOrDefault("")
-                    if (process.isAlive) process.destroyForcibly()
+                if (!process.isAlive) {
+                    val tail = logTail()
                     sharedProcess = null
                     throw IllegalStateException(
-                        "PHP gagal membuka ${AppConstants.PHPMYADMIN_URL}" +
-                            if (tail.isNotBlank()) ":\n$tail" else ""
+                        "Proses PHP mati saat start ${AppConstants.PHPMYADMIN_URL}" +
+                            (healthError?.let { " (health-check: $it)" } ?: "") +
+                            if (tail != null) ":\n$tail" else ""
                     )
                 }
+                if (httpCode == null) {
+                    // Port mungkin terbuka tapi HTTP tidak menjawab:
+                    // catat ke log diagnostik dan biarkan watchdog yang
+                    // memutuskan restart, jangan langsung gagalkan start
+                    // (phpMyAdmin tanpa OPcache bisa lambat di hit pertama).
+                    appendDiagnostic(
+                        "Health-check GET / belum dijawab setelah " +
+                            "${AppConstants.PHPMYADMIN_READY_TIMEOUT_MS} ms" +
+                            (healthError?.let { ": $it" } ?: "") +
+                            "; proses hidup, watchdog memantau"
+                    )
+                } else {
+                    appendDiagnostic("Health-check GET / -> HTTP $httpCode")
+                }
 
-                sharedState.value = PhpMyAdminState.Running(AppConstants.PHPMYADMIN_URL)
-                Log.i(TAG, "phpMyAdmin aktif di ${AppConstants.PHPMYADMIN_URL}")
+                sharedState.value = PhpMyAdminState.Running(
+                    AppConstants.PHPMYADMIN_URL,
+                    lastHttpCode = httpCode
+                )
+                Log.i(
+                    TAG,
+                    "phpMyAdmin aktif di ${AppConstants.PHPMYADMIN_URL} " +
+                        "(health-check HTTP $httpCode)"
+                )
                 Result.success(AppConstants.PHPMYADMIN_URL)
             } catch (e: Exception) {
                 Log.e(TAG, "Gagal mengaktifkan phpMyAdmin", e)
                 val msg = e.message ?: e.javaClass.simpleName
-                sharedState.value = PhpMyAdminState.Error(msg)
+                sharedState.value =
+                    PhpMyAdminState.Error(msg, logTail = logTail())
                 Result.failure(e)
             }
         }
@@ -584,8 +628,141 @@ class PhpMyAdminManager(context: Context) {
                 if (process.isAlive) process.destroyForcibly()
             }
             sharedState.value = PhpMyAdminState.Stopped
+            appendDiagnostic("phpMyAdmin dinonaktifkan")
             Log.i(TAG, "phpMyAdmin nonaktif")
         }
+    }
+
+    /** Proses PHP milik aplikasi ini masih hidup? (untuk watchdog) */
+    fun isProcessAlive(): Boolean = sharedProcess?.isAlive == true
+
+    /**
+     * Ekor log server PHP ([lines] baris terakhir) untuk UI/diagnosis.
+     * Membaca hanya ujung berkas agar tetap murah walau log besar.
+     */
+    fun logTail(lines: Int = 10): String? {
+        val logFile = File(runtimeBase, AppConstants.PHPMYADMIN_LOG_FILE)
+        if (!logFile.isFile || logFile.length() == 0L) return null
+        val text = runCatching {
+            val maxBytes = 64 * 1024
+            val length = logFile.length()
+            logFile.inputStream().use { input ->
+                if (length > maxBytes) input.skip(length - maxBytes)
+                input.readBytes().toString(Charsets.UTF_8)
+            }
+        }.getOrNull() ?: return null
+        return PhpMyAdminWatchdog.formatLogTail(text.lines(), lines)
+    }
+
+    /**
+     * Probe HTTP ringan untuk watchdog: GET berkas statis (404 pun
+     * membuktikan server menjawab) tanpa menjalankan phpMyAdmin,
+     * agar tidak membebani worker tunggal. True bila server menjawab
+     * HTTP apa pun.
+     */
+    fun probeHttp(): Boolean = httpGet("/favicon.ico", readTimeoutMs = 5_000)
+        .code != null
+
+    /**
+     * Tandai proses mati terdeteksi watchdog: state tidak boleh basi
+     * menampilkan Running. [restarting] true -> Starting (watchdog
+     * akan restart), false -> Error dengan ekor log.
+     */
+    fun markProcessDied(detail: String, restarting: Boolean) {
+        val process = sharedProcess
+        sharedProcess = null
+        // Proses hidup tapi tidak menjawab HTTP harus dibunuh, kalau
+        // tidak port tetap terpegang dan restart selalu gagal
+        // "port dipakai proses lain". Jeda backoff watchdog memberi
+        // waktu SIGTERM bekerja sebelum start ulang.
+        if (process != null && process.isAlive) {
+            process.destroy()
+        }
+        appendDiagnostic(detail)
+        sharedState.value = if (restarting) {
+            PhpMyAdminState.Starting
+        } else {
+            PhpMyAdminState.Error(detail, logTail = logTail())
+        }
+    }
+
+    /** Catat baris diagnostik Pocket ke log server PHP. */
+    fun appendDiagnostic(message: String) {
+        val logFile = File(runtimeBase, AppConstants.PHPMYADMIN_LOG_FILE)
+        synchronized(logLock) {
+            runCatching {
+                runtimeBase.mkdirs()
+                logFile.appendText("[PocketSamp] $message\n")
+            }
+        }
+        Log.i(TAG, message)
+    }
+
+    private data class HttpProbe(val code: Int?, val error: String?)
+
+    /** GET ke server lokal; kode HTTP apa pun = server menjawab. */
+    private fun httpGet(path: String, readTimeoutMs: Int = 5_000): HttpProbe {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(AppConstants.PHPMYADMIN_URL + path)
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 1_500
+                readTimeout = readTimeoutMs
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "PocketSamp-healthcheck")
+            }
+            HttpProbe(connection.responseCode, null)
+        } catch (e: Exception) {
+            HttpProbe(null, "${e.javaClass.simpleName}: ${e.message}")
+        } finally {
+            runCatching { connection?.disconnect() }
+        }
+    }
+
+    /**
+     * Drain output PHP ke berkas log dengan writer ter-buffer dan
+     * rotasi sederhana (ProcessBuilder.Redirect baru API 26, minSdk
+     * aplikasi 24). appendText per baris membuka berkas tiap baris.
+     */
+    private fun startLogDrain(process: Process, logFile: File) {
+        Thread {
+            runCatching {
+                var writer = openLogWriter(logFile)
+                var written = logFile.length()
+                try {
+                    process.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line ->
+                            synchronized(logLock) {
+                                if (written >= AppConstants.PHPMYADMIN_LOG_MAX_BYTES) {
+                                    writer.close()
+                                    rotateLog(logFile)
+                                    writer = openLogWriter(logFile)
+                                    written = 0L
+                                }
+                                writer.write(line)
+                                writer.newLine()
+                                writer.flush()
+                                written += line.length + 1L
+                            }
+                        }
+                    }
+                } finally {
+                    synchronized(logLock) { runCatching { writer.close() } }
+                }
+            }
+        }.apply { isDaemon = true; name = "phpmyadmin-log" }.start()
+    }
+
+    private fun openLogWriter(logFile: File): BufferedWriter {
+        runtimeBase.mkdirs()
+        return BufferedWriter(FileWriter(logFile, true))
+    }
+
+    private fun rotateLog(logFile: File) {
+        val old = File(logFile.parentFile, logFile.name + ".old")
+        runCatching { old.delete() }
+        runCatching { logFile.renameTo(old) }
     }
 
     private fun isPortListening(): Boolean = try {
@@ -644,6 +821,10 @@ class PhpMyAdminManager(context: Context) {
 
         @Volatile
         private var sharedProcess: Process? = null
+
+        // Mengunci penulisan berkas log antara thread drain dan
+        // baris diagnostik agar tidak saling menimpa.
+        private val logLock = Any()
 
         /** Pemetaan status deteksi; murni agar bisa diuji unit. */
         fun statusOf(

@@ -204,4 +204,8 @@
     <string name="phpmyadmin_open">Buka phpMyAdmin</string>
     <string name="phpmyadmin_mariadb_warning">MariaDB belum jalan. phpMyAdmin bisa diaktifkan, tapi login database akan gagal sampai MariaDB dinyalakan.</string>
     <string name="phpmyadmin_open_failed">Tidak ada browser yang bisa membuka %1$s</string>
+    <string name="phpmyadmin_health_http">Health-check terakhir: HTTP %1$d (server menjawab)</string>
+    <string name="phpmyadmin_log_tail_title">Log server PHP terakhir:</string>
+    <string name="phpmyadmin_watchdog_restarting">Proses PHP mati, memulai ulang (%1$d/%2$d)...</string>
+    <string name="phpmyadmin_watchdog_gave_up">Proses PHP mati berulang kali dan gagal dihidupkan lagi setelah %1$d kali restart. Lihat log di bawah.</string>
 </resources>

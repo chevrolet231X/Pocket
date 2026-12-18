@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -60,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -783,6 +785,32 @@ private fun PhpMyAdminCard(
                     PocketSampColors.TextSecondary
                 }
             )
+            if (state is PhpMyAdminState.Running && state.lastHttpCode != null) {
+                Text(
+                    text = stringResource(
+                        R.string.phpmyadmin_health_http,
+                        state.lastHttpCode
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PocketSampColors.TextSecondary
+                )
+            }
+            if (state is PhpMyAdminState.Error && !state.logTail.isNullOrBlank()) {
+                Text(
+                    text = stringResource(R.string.phpmyadmin_log_tail_title),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PocketSampColors.TextSecondary
+                )
+                SelectionContainer {
+                    Text(
+                        text = state.logTail,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace
+                        ),
+                        color = PocketSampColors.TextSecondary
+                    )
+                }
+            }
             if (!mariaDbRunning) {
                 Text(
                     text = stringResource(R.string.phpmyadmin_mariadb_warning),

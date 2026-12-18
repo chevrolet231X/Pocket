@@ -3,7 +3,9 @@ package com.pocketsamp
 import com.pocketsamp.core.AppConstants
 import com.pocketsamp.db.PhpMyAdminManager
 import com.pocketsamp.db.PhpMyAdminStatus
+import com.pocketsamp.db.PhpMyAdminWatchdog
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -63,6 +65,62 @@ class PhpMyAdminManagerTest {
         assertTrue(config.contains("'AllowNoPassword'] = true"))
         assertTrue(config.contains("'extension'] = 'mysqli'"))
         assertTrue(config.contains("'TempDir'] = '/data/phpmyadmin/tmp'"))
+    }
+
+    @Test
+    fun watchdogRestartsWithBackoffThenGivesUp() {
+        val first = PhpMyAdminWatchdog.decide(
+            consecutiveRestarts = 0, healthyDurationMs = 5_000L
+        )
+        assertEquals(
+            PhpMyAdminWatchdog.Decision.Restart(delayMs = 1_000L, attempt = 1),
+            first
+        )
+        val third = PhpMyAdminWatchdog.decide(
+            consecutiveRestarts = 2, healthyDurationMs = 5_000L
+        )
+        assertEquals(
+            PhpMyAdminWatchdog.Decision.Restart(delayMs = 4_000L, attempt = 3),
+            third
+        )
+        // Restart berturut-turut habis: menyerah.
+        assertEquals(
+            PhpMyAdminWatchdog.Decision.GiveUp,
+            PhpMyAdminWatchdog.decide(
+                consecutiveRestarts =
+                    AppConstants.PHPMYADMIN_WATCHDOG_MAX_RESTARTS,
+                healthyDurationMs = 5_000L
+            )
+        )
+    }
+
+    @Test
+    fun watchdogResetsAfterLongHealthyPeriod() {
+        // Mati setelah lama sehat bukan crash-loop: hitungan reset.
+        val decision = PhpMyAdminWatchdog.decide(
+            consecutiveRestarts =
+                AppConstants.PHPMYADMIN_WATCHDOG_MAX_RESTARTS,
+            healthyDurationMs =
+                AppConstants.PHPMYADMIN_WATCHDOG_RESET_HEALTHY_MS
+        )
+        assertEquals(
+            PhpMyAdminWatchdog.Decision.Restart(delayMs = 1_000L, attempt = 1),
+            decision
+        )
+    }
+
+    @Test
+    fun logTailKeepsLastNonBlankLines() {
+        val lines = (1..15).map { "baris $it" } + listOf("", "  ")
+        assertEquals(
+            (6..15).joinToString("\n") { "baris $it" },
+            PhpMyAdminWatchdog.formatLogTail(lines, maxLines = 10)
+        )
+        assertNull(PhpMyAdminWatchdog.formatLogTail(emptyList()))
+        assertNull(PhpMyAdminWatchdog.formatLogTail(listOf("", "   ")))
+        // Baris raksasa dipotong agar tidak memenuhi UI.
+        val long = PhpMyAdminWatchdog.formatLogTail(listOf("x".repeat(500)))
+        assertTrue(long != null && long.length <= 301)
     }
 
     private fun status(

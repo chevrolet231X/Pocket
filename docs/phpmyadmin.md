@@ -26,12 +26,19 @@ diverifikasi sebelum ekstraksi.
    symlink/hardlink ditolak, ukuran tiap berkas diverifikasi), lalu
    `config.inc.php` + marker ditulis dan staging ditukar dengan instalasi
    lama memakai folder cadangan — kegagalan tidak merusak instalasi sehat.
-3. **Jalankan**: `libphp.so -S 127.0.0.1:8080 -t <folder instalasi>` dengan
-   `PHP_CLI_SERVER_WORKERS=4`, `session.save_path`/`upload_tmp_dir`/
-   `sys_temp_dir` di `tmp/` instalasi, log di
-   `filesDir/runtime/phpmyadmin-server.log`. Aplikasi menunggu port
-   mendengarkan (timeout 10 detik) sebelum menyatakan aktif.
-4. **Buka phpMyAdmin**: membuka `http://127.0.0.1:8080` di browser.
+3. **Jalankan**: `libphp.so -S 127.0.0.1:8080 -t <folder instalasi>` satu
+   worker (multi-worker dan OPcache wajib mati di Android: lock
+   shared-memory/memfd-nya ditolak sistem, "Cannot create lock"),
+   `session.save_path`/`upload_tmp_dir`/`sys_temp_dir` di `tmp/`
+   instalasi, log di `filesDir/runtime/phpmyadmin-server.log` (dirotasi
+   pada 512 KB). Kesiapan dibuktikan health-check HTTP `GET /` (kode
+   berapa pun = server menjawab), bukan sekadar port terbuka.
+4. **Watchdog**: selama aktif, `PhpMyAdminService` memeriksa proses PHP +
+   probe HTTP tiap 3 detik. Proses mati/tidak menjawab -> restart
+   otomatis maks 5 kali berturut-turut dengan backoff 1-16 detik (reset
+   setelah sehat >60 detik); restart habis -> status error di kartu
+   beserta ekor log server PHP, service berhenti.
+5. **Buka phpMyAdmin**: membuka `http://127.0.0.1:8080` di browser.
    **Nonaktifkan** menghentikan proses PHP.
 
 MariaDB tidak dinyalakan otomatis oleh fitur ini; UI memperingatkan bila
