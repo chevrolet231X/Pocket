@@ -132,6 +132,61 @@ abstract class DownloadPhpMyAdminRuntimeTask : DefaultTask() {
   }
 }
 
+// Supervisor ptrace PHP (app/src/main/cpp/php_supervisor.c) harus
+// berupa executable PIE sungguhan (entry _start dari
+// crtbegin_dynamic), bukan shared library: target SHARED CMake
+// memakai crtbegin_so tanpa _start, sehingga binary-nya mati
+// SIGILL (exit 132) saat dieksekusi langsung — terbukti di
+// perangkat 2026-12-18. Karena itu dikompilasi langsung dengan
+// clang NDK sebagai executable ke folder jniLibs generated yang
+// sama dengan libphp.so.
+@DisableCachingByDefault(because = "Kompilasi native kecil, selalu dari sumber")
+abstract class CompilePhpSupervisorTask : DefaultTask() {
+  @get:org.gradle.api.tasks.InputFile
+  abstract val sourceFile: RegularFileProperty
+
+  @get:Input
+  abstract val sdkDir: Property<String>
+
+  @get:OutputFile
+  abstract val outputFile: RegularFileProperty
+
+  @TaskAction
+  fun run() {
+    val ndkDir = File(sdkDir.get(), "ndk")
+    val clang = ndkDir.listFiles()
+      ?.filter { it.isDirectory }
+      ?.sortedByDescending { it.name }
+      ?.firstNotNullOfOrNull { version ->
+        File(
+          version,
+          "toolchains/llvm/prebuilt/linux-x86_64/bin/" +
+            "aarch64-linux-android24-clang",
+        ).takeIf { it.isFile }
+      }
+      ?: error("clang NDK aarch64 tidak ditemukan di $ndkDir")
+    val out = outputFile.get().asFile
+    out.parentFile.mkdirs()
+    val process = ProcessBuilder(
+      clang.absolutePath,
+      "-O2",
+      "-fPIE",
+      "-pie",
+      "-Wl,-z,max-page-size=16384",
+      "-s",
+      "-o", out.absolutePath,
+      sourceFile.get().asFile.absolutePath,
+    ).redirectErrorStream(true).start()
+    val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
+    check(process.waitFor() == 0) {
+      "Kompilasi supervisor PHP gagal:\n$output"
+    }
+    check(out.isFile && out.length() > 0) {
+      "Hasil kompilasi supervisor PHP kosong: $out"
+    }
+  }
+}
+
 val phpMyAdminGenDir = layout.buildDirectory.dir("generated/phpmyadmin")
 
 val downloadPhpMyAdminRuntime =
@@ -161,9 +216,28 @@ val downloadPhpMyAdminRuntime =
     )
   }
 
+val compilePhpSupervisor =
+  tasks.register<CompilePhpSupervisorTask>("compilePhpSupervisor") {
+    description = "Kompilasi supervisor ptrace PHP (executable PIE arm64)"
+    sourceFile.set(layout.projectDirectory.file("src/main/cpp/php_supervisor.c"))
+    sdkDir.set(
+      providers.environmentVariable("ANDROID_HOME")
+        .orElse(providers.environmentVariable("ANDROID_SDK_ROOT"))
+        .orElse("/usr/local/lib/android/sdk")
+    )
+    outputFile.set(
+      layout.buildDirectory.file(
+        "generated/phpmyadmin/jniLibs/arm64-v8a/libphpsupervisor.so"
+      )
+    )
+  }
+
 // preBuild dibuat AGP belakangan; configureEach aman dievaluasi sekarang.
 tasks.configureEach {
-  if (name == "preBuild") dependsOn(downloadPhpMyAdminRuntime)
+  if (name == "preBuild") {
+    dependsOn(downloadPhpMyAdminRuntime)
+    dependsOn(compilePhpSupervisor)
+  }
 }
 
 plugins {
@@ -247,14 +321,6 @@ android {
     // Arsip runtime sudah terkompresi XZ; jangan dikompresi ulang oleh AAPT
     // supaya aset tersimpan apa adanya dan bisa diverifikasi checker.
     noCompress += listOf("xz")
-  }
-  // Supervisor ptrace (app/src/main/cpp): menjalankan PHP statis di
-  // bawah ptrace agar syscall yang diblokir seccomp Android dijawab
-  // ENOSYS, bukan membunuh proses dengan SIGSYS (exit 159).
-  externalNativeBuild {
-    cmake {
-      path = file("src/main/cpp/CMakeLists.txt")
-    }
   }
   sourceSets {
     getByName("main") {

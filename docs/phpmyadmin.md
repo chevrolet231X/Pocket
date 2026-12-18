@@ -86,8 +86,11 @@ tidak ditemukan/tanpa izin = WARN, tidak mengunci runtime inti).
    `network_security_config` yang hanya mengizinkan cleartext ke
    loopback (127.0.0.1/localhost); tujuan lain tetap wajib HTTPS.
    PHP dijalankan di bawah supervisor ptrace
-   (`app/src/main/cpp/php_supervisor.c`, dipaketkan sebagai
-   `libphpsupervisor.so`): seccomp aplikasi Android menjawab
+   (`app/src/main/cpp/php_supervisor.c`, dikompilasi Gradle dengan
+   clang NDK sebagai executable PIE dan dipaketkan sebagai
+   `libphpsupervisor.so` — target SHARED CMake tidak bisa dipakai
+   karena tanpa entry `_start`, binary-nya mati SIGILL/exit 132
+   saat dieksekusi): seccomp aplikasi Android menjawab
    syscall terlarang (mis. faccessat2/io_uring di binary PHP statis
    musl) dengan SIGSYS/exit 159, bukan ENOSYS — terbukti membunuh
    proses pada request pertama ke phpMyAdmin pengguna (2026-12-18).

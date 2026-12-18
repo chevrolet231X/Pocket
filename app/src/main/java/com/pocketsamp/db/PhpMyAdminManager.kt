@@ -1071,6 +1071,7 @@ class PhpMyAdminManager(context: Context) {
             139 -> "SIGSEGV, crash native PHP"
             134 -> "SIGABRT, crash/abort PHP"
             159 -> "SIGSYS, syscall diblokir seccomp Android"
+            132 -> "SIGILL, instruksi ilegal (binary native rusak/tidak cocok)"
             else -> "exit tidak normal"
         }
 
